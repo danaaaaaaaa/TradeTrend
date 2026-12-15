@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Depot-Auswertung</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  /* ===== Farben & Grundlayout (hell/dunkel über CSS-Variablen) ===== */
+  :root{--bg:#f4f6fa;--card:#fff;--text:#1b2333;--muted:#6b7588;--line:#e3e8f0;--accent:#4f6df5;--pos:#16a34a;--neg:#dc2626;--shadow:0 1px 3px rgba(20,30,60,.08)}
+  [data-theme=dark]{--bg:#0e1320;--card:#171e30;--text:#e8ecf5;--muted:#8d97ad;--line:#26304a;--accent:#7b93ff;--pos:#34d399;--neg:#f87171;--shadow:none}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{position:sticky;top:0;z-index:10;background:var(--card);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px}
+  header h1{font-size:18px;margin:0;flex:1;white-space:nowrap}
+  label{font-size:12px;color:var(--muted)}
+  td input.px{width:90px;text-align:right}
+  td select{max-width:150px}
+  button,select,input[type=search],input[type=number],input.px{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px}
+  button{cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{color:var(--neg)}
+  nav{display:flex;gap:4px;overflow-x:auto;padding:10px 16px 0;background:var(--bg)}
+  nav button{border:none;background:none;color:var(--muted);padding:8px 14px;border-radius:8px 8px 0 0;white-space:nowrap}
+  nav button.active{color:var(--accent);background:var(--card);font-weight:600}
+  main{padding:16px;max-width:1400px;margin:0 auto}
+  .tab{display:none}.tab.active{display:block}
+  .grid{display:grid;gap:14px;margin-bottom:14px}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}
+  .charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:var(--shadow);min-width:0}
+  .card h3{margin:0 0 10px;font-size:14px;color:var(--muted);font-weight:600}
+  .kpi .label{font-size:12px;color:var(--muted)}
+  .kpi .value{font-size:21px;font-weight:700;margin-top:2px}
+  .kpi .sub{font-size:12px;color:var(--muted)}
+  .pos{color:var(--pos)}.neg{color:var(--neg)}
+  .chart{position:relative;height:290px}
+  .tbl-tools{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+  .tbl-tools .count{color:var(--muted);font-size:13px}
+  .tbl-wrap{overflow-x:auto}
+  table{border-collapse:collapse;width:100%;font-size:13.5px}
+  th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{color:var(--muted);font-weight:600;cursor:pointer;user-select:none}
+  td.r,th.r{text-align:right}
+  .pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--muted);font-size:13px}
+  .drop{border:2px dashed var(--line);border-radius:14px;padding:34px;text-align:center;color:var(--muted)}
+  .drop.over{border-color:var(--accent);background:rgba(79,109,245,.06)}
+  #empty{text-align:center;padding:60px 16px}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 18px;border-radius:10px;opacity:0;transition:.3s;pointer-events:none;max-width:90vw;z-index:50}
+  #toast.show{opacity:1}
+  .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--line)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📊 Depot-Auswertung</h1>
+  <select id="period" title="Zeitraum"></select>
+  <button class="primary" id="btnUpload">CSV hochladen</button>
+  <button id="btnTheme" title="Hell/Dunkel">🌓</button>
+</header>
+<nav id="tabs">
+  <button data-tab="overview" class="active">Übersicht</button>
+  <button data-tab="depot">Depot</button>
+  <button data-tab="income">Erträge</button>
+  <button data-tab="tax">Freibetrag-Rechner</button>
+  <button data-tab="spend">Ausgaben &amp; Kosten</button>
+  <button data-tab="tx">Transaktionen</button>
+  <button data-tab="data">Daten</button>
+</nav>
+
+<main>
+  <div id="empty" class="card" style="display:none">
+    <h2>Willkommen 👋</h2>
+    <p style="color:var(--muted)">Lade deine CSV-Datei hoch, um die Auswertung zu starten.<br>Spätere Uploads ergänzen nur neue Transaktionen – nichts wird doppelt gespeichert.</p>
+    <button class="primary" id="btnUpload2">CSV auswählen</button>
+  </div>
+
+  <!-- Übersicht -->
+  <section class="tab active" id="tab-overview">
+    <div class="grid kpis" id="kpiOverview"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Kumulierte Netto-Einzahlungen &amp; Netto-Investition</h3><div class="chart"><canvas id="cCum"></canvas></div></div>
+      <div class="card"><h3>Ein- &amp; Auszahlungen pro Monat</h3><div class="chart"><canvas id="cFlow"></canvas></div></div>
+      <div class="card"><h3>Umsatz nach Transaktionstyp (Volumen)</h3><div class="chart"><canvas id="cTypes"></canvas></div></div>
+      <div class="card"><h3>Aktivität: Transaktionen pro Monat</h3><div class="chart"><canvas id="cCount"></canvas></div></div>
+    </div>
+    <div class="card"><h3>Jahresübersicht</h3><div class="tbl-wrap" id="yearTable"></div></div>
+  </section>
+
+  <!-- Depot -->
+  <section class="tab" id="tab-depot">
+    <div class="grid kpis" id="kpiDepot"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Top 10 Positionen (netto investiert)</h3><div class="chart"><canvas id="cTop"></canvas></div></div>
+      <div class="card"><h3>Käufe &amp; Verkäufe pro Monat</h3><div class="chart"><canvas id="cBuySell"></canvas></div></div>
+      <div class="card"><h3>Verteilung nach Anlageklasse (Käufe)</h3><div class="chart"><canvas id="cAsset"></canvas></div></div>
+    </div>
+    <div class="card"><h3>Positionen</h3><div id="posTable"></div></div>
+  </section>
+
+  <!-- Erträge -->
+  <section class="tab" id="tab-income">
+    <div class="grid kpis" id="kpiIncome"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Dividenden &amp; Zinsen pro Monat</h3><div class="chart"><canvas id="cInc"></canvas></div></div>
+      <div class="card"><h3>Kumulierte Erträge</h3><div class="chart"><canvas id="cIncCum"></canvas></div></div>
+      <div class="card"><h3>Top 10 Dividendenzahler</h3><div class="chart"><canvas id="cDivTop"></canvas></div></div>
+    </div>
+  </section>
+
+  <!-- Freibetrag-Rechner -->
+  <section class="tab" id="tab-tax">
+    <div class="card" style="margin-bottom:14px">
+      <h3>Einstellungen</h3>
+      <div class="row">
+        <label>Freistellungsauftrag (€)<br><input type="number" id="taxAllowance" min="0" step="1" value="1000"></label>
+        <label>Bereits genutzt (€)<br><input type="number" id="taxUsed" min="0" step="0.01" value="0"></label>
+        <label>Kirchensteuer<br>
+          <select id="taxChurch"><option value="0">keine</option><option value="0.08">8 % (BY, BW)</option><option value="0.09">9 % (übrige)</option></select>
+        </label>
+        <button id="btnUsedEstimate" title="Summe aus Dividenden und Zinsen des laufenden Jahres laut CSV, ohne Teilfreistellung">Genutzt aus CSV schätzen</button>
+      </div>
+      <p id="taxSummary" style="color:var(--muted);font-size:13px;margin:12px 0 0"></p>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="row" style="justify-content:space-between">
+        <h3 style="margin:0">Positionen: Verkauf bis zum Freibetrag (FIFO)</h3>
+        <div class="row">
+          <span id="priceInfo" style="color:var(--muted);font-size:13px"></span>
+          <button id="btnReloadPrices">Kurse neu laden</button>
+          <button id="btnIsins" title="Datei für den automatischen Kursabruf (data/isins.txt im Repo)">ISIN-Liste laden</button>
+        </div>
+      </div>
+      <div class="tbl-wrap" style="margin-top:10px"><table id="taxTable"></table></div>
+      <p style="color:var(--muted);font-size:12.5px;margin-bottom:0">
+        Jede Zeile gilt für sich: Verkauft wird nur diese Position, sodass der verbleibende Freibetrag genau ausgeschöpft wird. Die Einstandskosten werden nach FIFO aus der CSV berechnet; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt. Teilfreistellung je Position wählbar (Standard: Aktie 0 %, Fonds 30 %). Kurse lassen sich in der Spalte „Kurs" überschreiben. Gebühren beim Verkauf und die Vorabpauschale bleiben unberücksichtigt. Keine Steuerberatung.
+      </p>
+    </div>
+  </section>
+
+  <!-- Ausgaben -->
+  <section class="tab" id="tab-spend">
+    <div class="grid kpis" id="kpiSpend"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Kartenzahlungen pro Monat</h3><div class="chart"><canvas id="cCard"></canvas></div></div>
+      <div class="card"><h3>Top 10 Händler</h3><div class="chart"><canvas id="cMerch"></canvas></div></div>
+      <div class="card"><h3>Kartenzahlungen nach Branche (MCC)</h3><div class="chart"><canvas id="cMcc"></canvas></div></div>
+      <div class="card"><h3>Gebühren &amp; Steuern pro Monat</h3><div class="chart"><canvas id="cCost"></canvas></div></div>
+    </div>
+  </section>
+
+  <!-- Transaktionen -->
+  <section class="tab" id="tab-tx">
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <select id="typeFilter"></select>
+      </div>
+      <div id="txTable"></div>
+    </div>
+  </section>
+
+  <!-- Daten -->
+  <section class="tab" id="tab-data">
+    <div class="card" style="margin-bottom:14px">
+      <div class="drop" id="drop">CSV-Dateien (oder JSON-Backup) hierher ziehen<br><br><button class="primary" id="btnUpload3">Dateien auswählen</button></div>
+      <p style="color:var(--muted);font-size:13px;margin-bottom:0">Beim Import wird jede Transaktion anhand ihrer <code>transaction_id</code> geprüft. Bereits gespeicherte Einträge werden übersprungen. Die Daten liegen nur lokal in deinem Browser.</p>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <h3>Bestand</h3><div id="dataInfo"></div>
+      <div class="row" style="margin-top:12px">
+        <button id="btnExportCsv">Als CSV exportieren</button>
+        <button id="btnExportJson">Backup (JSON)</button>
+        <button class="danger" id="btnClear">Alle Daten löschen</button>
+      </div>
+    </div>
+    <div class="card"><h3>Import-Protokoll</h3><div class="tbl-wrap" id="importLog"></div></div>
+  </section>
+</main>
+
+<input type="file" id="file" accept=".csv,.json,text/csv" multiple hidden>
+<div id="toast"></div>
+
+<script>
+/* =====================================================================
+   Konstanten & Hilfsfunktionen
+   ===================================================================== */
+const PALETTE = ['#4f6df5','#16a34a','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16','#f97316','#64748b','#14b8a6','#a855f7'];
+const TYPE_LABELS = {CUSTOMER_INBOUND:'Einzahlung',CUSTOMER_OUTBOUND:'Auszahlung',BUY:'Kauf',SELL:'Verkauf',DIVIDEND:'Dividende',INTEREST_PAYMENT:'Zinsen',CARD_TRANSACTION:'Kartenzahlung'};
+const MCC_LABELS = {5411:'Supermärkte',5812:'Restaurants',5814:'Fast Food',5541:'Tankstellen',5542:'Tankstellen',4111:'Nahverkehr',4121:'Taxi',5912:'Apotheken',5311:'Kaufhäuser',5999:'Einzelhandel',7011:'Hotels',4511:'Fluglinien',5499:'Lebensmittel',5651:'Bekleidung',4814:'Telekom',5942:'Bücher',5817:'Digitale Güter',5815:'Digitale Medien',7832:'Kino'};
+
+/** Formatierungs-Helfer (deutsches Zahlenformat) */
+class Fmt {
+  static currency = 'EUR';
+  static eur(v){ return new Intl.NumberFormat('de-DE',{style:'currency',currency:Fmt.currency}).format(v||0); }
+  static short(v){ const a=Math.abs(v); return a>=1e6?(v/1e6).toFixed(1)+' Mio':a>=1e3?(v/1e3).toFixed(a>=1e4?0:1)+' Tsd':String(Math.round(v)); }
+  static num(v,max=6){ return new Intl.NumberFormat('de-DE',{maximumFractionDigits:max}).format(v||0); }
+  static date(s){ return s ? s.split('-').reverse().join('.') : ''; }
+  static month(m){ const [y,mo]=m.split('-'); return new Date(+y,+mo-1,1).toLocaleDateString('de-DE',{month:'short',year:'2-digit'}); }
+  static esc(s){ return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+  static cls(v){ return v>0?'pos':v<0?'neg':''; }
+  static label(t){ return TYPE_LABELS[t]||t||'–'; }
+}
+
+/* =====================================================================
+   CSV-Parser (Anführungszeichen, Komma/Semikolon, BOM)
+   ===================================================================== */
+class CsvParser {
+  static parse(text){
+    text = text.replace(/^\uFEFF/,'');
+    const first = text.split(/\r?\n/,1)[0];
+    const delim = first.split(';').length > first.split(',').length ? ';' : ',';
+    const rows=[]; let row=[], field='', quoted=false;
+    for(let i=0;i<text.length;i++){
+      const c=text[i];
+      if(quoted){
+        if(c==='"'){ if(text[i+1]==='"'){field+='"';i++;} else quoted=false; }
+        else field+=c;
+      } else if(c==='"') quoted=true;
+      else if(c===delim){ row.push(field); field=''; }
+      else if(c==='\n'||c==='\r'){
+        if(c==='\r'&&text[i+1]==='\n') i++;
+        row.push(field); field='';
+        if(row.length>1||row[0]!=='') rows.push(row);
+        row=[];
+      } else field+=c;
+    }
+    if(field!==''||row.length){ row.push(field); rows.push(row); }
+    if(!rows.length) return [];
+    const header = rows.shift().map(h=>h.trim());
+    return rows.map(r=>{ const o={}; header.forEach((h,i)=>o[h]=r[i]??''); return o; });
+  }
+}
+
+/* =====================================================================
+   Transaktion: normalisiert eine CSV-Zeile
+   ===================================================================== */
+class Transaction {
+  static from(raw){
+    const dt = raw.datetime || raw.date;
+    if(!dt) return null;
+    const d = new Date(dt);
+    if(isNaN(d)) return null;
+    const n = v => { const x=parseFloat(v); return isNaN(x)?0:x; };
+    const date = (raw.date || dt).slice(0,10);
+    // Eindeutiger Schlüssel: transaction_id, sonst Kombination aus Feldern
+    const key = raw.transaction_id || ['x',raw.datetime,raw.type,raw.amount,raw.symbol||raw.name,raw.shares].join('|');
+    return {
+      key, ts:d.getTime(), date, month:date.slice(0,7), year:date.slice(0,4),
+      category:raw.category||'', type:raw.type||'', assetClass:raw.asset_class||'',
+      name:raw.name||'', symbol:raw.symbol||'',
+      shares:n(raw.shares), price:n(raw.price), amount:n(raw.amount), fee:n(raw.fee), tax:n(raw.tax),
+      currency:raw.currency||'EUR', description:raw.description||'',
+      counterparty:raw.counterparty_name||'', mcc:raw.mcc_code||'', raw
+    };
+  }
+}
+
+/* =====================================================================
+   Speicher (IndexedDB) – verhindert Duplikate über den Schlüssel
+   ===================================================================== */
+class Store {
+  constructor(){ this.db=null; }
+  open(){
+    return new Promise((res,rej)=>{
+      const r=indexedDB.open('depot-auswertung',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('tx',{keyPath:'key'});
+      r.onsuccess=()=>{ this.db=r.result; res(); };
+      r.onerror=()=>rej(r.error);
+    });
+  }
+  _req(mode,fn){
+    return new Promise((res,rej)=>{
+      const t=this.db.transaction('tx',mode), s=t.objectStore('tx'), r=fn(s);
+      t.oncomplete=()=>res(r&&r.result); t.onerror=()=>rej(t.error);
+    });
+  }
+  getAll(){ return this._req('readonly',s=>s.getAll()); }
+  getKeys(){ return this._req('readonly',s=>s.getAllKeys()); }
+  clear(){ return this._req('readwrite',s=>s.clear()); }
+  /** Speichert nur Transaktionen, deren Schlüssel noch nicht existiert */
+  async addNew(items){
+    const known=new Set(await this.getKeys());
+    const fresh=[];
+    for(const t of items){ if(!known.has(t.key)){ known.add(t.key); fresh.push(t); } }
+    await this._req('readwrite',s=>{ fresh.forEach(t=>s.put(t)); });
+    return {added:fresh.length, skipped:items.length-fresh.length};
+  }
+}
+
+/* =====================================================================
+   Auswertungen
+   ===================================================================== */
+class Analytics {
+  /** Ordnet einer Transaktion eine fachliche Art zu */
+  static kind(t){
+    const ty=(t.type||'').toUpperCase();
+    if(ty.includes('INBOUND')) return 'deposit';
+    if(ty.includes('OUTBOUND')) return 'withdrawal';
+    if(ty==='BUY') return 'buy';
+    if(ty==='SELL') return 'sell';
+    if(ty.includes('DIVIDEND')) return 'dividend';
+    if(ty.includes('INTEREST')) return 'interest';
+    if(ty.includes('CARD')) return 'card';
+    return 'other';
+  }
+  /** Betrag der Transaktion als positive "Menge" je Art */
+  static value(t){
+    switch(t.kind){
+      case 'deposit': case 'withdrawal': case 'buy': case 'sell': return Math.abs(t.amount);
+      case 'card': return -t.amount;           // Ausgaben positiv, Erstattungen negativ
+      default: return t.amount;
+    }
+  }
+  constructor(tx){
+    this.tx = tx;
+    this.tx.forEach(t=>{ t.kind = Analytics.kind(t); });
+  }
+  summary(){
+    const s={count:this.tx.length,deposit:0,withdrawal:0,buy:0,sell:0,dividend:0,interest:0,card:0,fees:0,taxes:0,first:null,last:null};
+    for(const t of this.tx){
+      if(t.kind!=='other') s[t.kind]+=Analytics.value(t);
+      s.fees+=Math.abs(t.fee); s.taxes+=Math.abs(t.tax);
+      if(!s.first||t.date<s.first) s.first=t.date;
+      if(!s.last||t.date>s.last) s.last=t.date;
+    }
+    s.net=s.deposit-s.withdrawal; s.income=s.dividend+s.interest; s.netInvested=s.buy-s.sell;
+    return s;
+  }
+  /** Lückenlose Monatsliste vom ersten bis zum letzten Eintrag */
+  months(){
+    if(!this.tx.length) return [];
+    const ms=this.tx.map(t=>t.month).sort();
+    let [y,m]=ms[0].split('-').map(Number); const end=ms[ms.length-1], out=[];
+    while(true){ const k=`${y}-${String(m).padStart(2,'0')}`; out.push(k); if(k>=end) break; if(++m>12){m=1;y++;} }
+    return out;
+  }
+  /** Monatsreihe: Summe von fn(t) über alle t mit pred(t) */
+  series(pred,fn){
+    const ms=this.months(), idx=new Map(ms.map((m,i)=>[m,i])), vals=ms.map(()=>0);
+    this.tx.forEach(t=>{ if(pred(t)) vals[idx.get(t.month)]+=fn(t); });
+    return vals;
+  }
+  kindSeries(kind){ return this.series(t=>t.kind===kind,Analytics.value); }
+  cumulative(arr){ let s=0; return arr.map(v=>s+=v); }
+  /** Gruppiert nach Schlüssel und summiert, absteigend sortiert */
+  groupSum(pred,keyFn,valFn){
+    const m=new Map();
+    this.tx.forEach(t=>{ if(pred(t)){ const k=keyFn(t); m.set(k,(m.get(k)||0)+valFn(t)); } });
+    return [...m.entries()].sort((a,b)=>b[1]-a[1]);
+  }
+  /** Positionen aus Käufen, Verkäufen und Dividenden */
+  positions(){
+    const map=new Map();
+    for(const t of this.tx){
+      if(!['buy','sell','dividend'].includes(t.kind)) continue;
+      const k=t.symbol||t.name; if(!k) continue;
+      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,buyAmt:0,sellAmt:0,dividends:0});
+      const p=map.get(k);
+      if(t.kind==='buy'){ p.buyShares+=Math.abs(t.shares); p.buyAmt+=Math.abs(t.amount); if(t.assetClass) p.assetClass=t.assetClass; }
+      else if(t.kind==='sell'){ p.sellShares+=Math.abs(t.shares); p.sellAmt+=Math.abs(t.amount); }
+      else p.dividends+=t.amount;
+    }
+    return [...map.values()].map(p=>({...p,
+      shares:p.buyShares-p.sellShares,
+      avgBuy:p.buyShares?p.buyAmt/p.buyShares:0,
+      netInvested:p.buyAmt-p.sellAmt,
+      open:(p.buyShares-p.sellShares)>1e-6}));
+  }
+  /** FIFO-Lots je Position: offene Restbestände mit Einstandskurs je Stück (tx muss zeitlich sortiert sein) */
+  lots(){
+    const map=new Map();
+    for(const t of this.tx){
+      if(t.kind!=='buy'&&t.kind!=='sell') continue;
+      const k=t.symbol||t.name, sh=Math.abs(t.shares);
+      if(!k||!sh) continue;
+      if(!map.has(k)) map.set(k,[]);
+      const q=map.get(k);
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Math.abs(t.amount)/sh}); continue; }
+      let rest=sh; // Verkauf: älteste Lots zuerst abbauen
+      while(rest>1e-9&&q.length){
+        const take=Math.min(q[0].shares,rest);
+        q[0].shares-=take; rest-=take;
+        if(q[0].shares<=1e-9) q.shift();
+      }
+    }
+    return map;
+  }
+  /** Kennzahlen je Jahr */
+  yearly(){
+    const m=new Map();
+    for(const t of this.tx){
+      if(!m.has(t.year)) m.set(t.year,{year:t.year,deposit:0,withdrawal:0,buy:0,sell:0,income:0,fees:0,taxes:0});
+      const y=m.get(t.year), v=Analytics.value(t);
+      if(['deposit','withdrawal','buy','sell'].includes(t.kind)) y[t.kind]+=v;
+      if(t.kind==='dividend'||t.kind==='interest') y.income+=v;
+      y.fees+=Math.abs(t.fee); y.taxes+=Math.abs(t.tax);
+    }
+    return [...m.values()].sort((a,b)=>a.year.localeCompare(b.year));
+  }
+}
+
+/* =====================================================================
+   Diagramme (Chart.js) – kapselt Erzeugen/Zerstören/Theme
+   ===================================================================== */
+class Charts {
+  constructor(){ this.inst={}; }
+  css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  /** opts: horizontal, stacked, legend */
+  draw(id,type,data,opts={}){
+    this.inst[id]?.destroy();
+    const text=this.css('--muted'), grid=this.css('--line'), pie=type==='doughnut', h=!!opts.horizontal;
+    const money={stacked:!!opts.stacked,ticks:{color:text,callback:v=>Fmt.short(v)},grid:{color:grid}};
+    const cat={stacked:!!opts.stacked,ticks:{color:text,maxTicksLimit:h?12:10},grid:{display:false}};
+    this.inst[id]=new Chart(document.getElementById(id),{
+      type, data,
+      options:{
+        responsive:true, maintainAspectRatio:false, indexAxis:h?'y':'x',
+        interaction:{mode:pie?'nearest':'index',intersect:pie},
+        plugins:{
+          legend:{display:!!opts.legend||pie,position:'bottom',labels:{color:text,boxWidth:12}},
+          tooltip:{callbacks:{label:c=>{
+            const v=typeof c.parsed==='number'?c.parsed:(h?c.parsed.x:c.parsed.y);
+            return `${c.dataset.label&&!pie?c.dataset.label:c.label}: ${opts.plain?Fmt.num(v,0):Fmt.eur(v)}`;
+          }}}
+        },
+        scales:pie?{}:{x:h?money:cat,y:h?cat:money}
+      }
+    });
+  }
+  resizeAll(){ Object.values(this.inst).forEach(c=>c.resize()); }
+}
+
+/* =====================================================================
+   Tabelle mit Sortierung, Suche und Seitenwechsel
+   cols: [{label, val(row)->Sortierwert, html(row)->Anzeige, right}]
+   ===================================================================== */
+class DataTable {
+  constructor(root,cols,opts={}){
+    this.root=root; this.cols=cols; this.pageSize=opts.pageSize||25;
+    this.sort={i:opts.sortIndex??0,dir:opts.sortDir??-1};
+    this.searchFn=opts.searchFn||(r=>JSON.stringify(r).toLowerCase());
+    this.rows=[]; this.page=0; this.q='';
+    root.innerHTML=`<div class="tbl-tools"><input type="search" placeholder="Suchen…"><span class="count"></span></div>
+      <div class="tbl-wrap"><table><thead></thead><tbody></tbody></table></div><div class="pager"></div>`;
+    root.querySelector('input').addEventListener('input',e=>{ this.q=e.target.value.toLowerCase(); this.page=0; this.render(); });
+    root.querySelector('thead').addEventListener('click',e=>{
+      const th=e.target.closest('th'); if(!th) return;
+      const i=+th.dataset.i;
+      this.sort = this.sort.i===i ? {i,dir:-this.sort.dir} : {i,dir:1};
+      this.render();
+    });
+    root.querySelector('.pager').addEventListener('click',e=>{
+      const a=e.target.dataset.act; if(!a) return;
+      this.page += a==='next'?1:-1; this.render();
+    });
+  }
+  setData(rows){ this.rows=rows; this.page=0; this.render(); }
+  render(){
+    let r=this.rows;
+    if(this.q) r=r.filter(x=>this.searchFn(x).includes(this.q));
+    const c=this.cols[this.sort.i], d=this.sort.dir;
+    r=[...r].sort((a,b)=>{ const x=c.val(a), y=c.val(b); return (x>y?1:x<y?-1:0)*d; });
+    const pages=Math.max(1,Math.ceil(r.length/this.pageSize));
+    this.page=Math.min(this.page,pages-1);
+    const slice=r.slice(this.page*this.pageSize,(this.page+1)*this.pageSize);
+    this.root.querySelector('thead').innerHTML='<tr>'+this.cols.map((c,i)=>
+      `<th data-i="${i}" class="${c.right?'r':''}">${c.label}${i===this.sort.i?(this.sort.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr>';
+    this.root.querySelector('tbody').innerHTML=slice.map(row=>'<tr>'+this.cols.map(c=>
+      `<td class="${c.right?'r':''}">${c.html(row)}</td>`).join('')+'</tr>').join('')
+      || `<tr><td colspan="${this.cols.length}" style="color:var(--muted)">Keine Einträge</td></tr>`;
+    this.root.querySelector('.count').textContent=`${r.length} Einträge`;
+    this.root.querySelector('.pager').innerHTML= pages>1
+      ? `<button data-act="prev" ${this.page===0?'disabled':''}>←</button> Seite ${this.page+1} / ${pages} <button data-act="next" ${this.page>=pages-1?'disabled':''}>→</button>` : '';
+  }
+}
+
+/* =====================================================================
+   Kursdaten: liest data/prices.json (wird per GitHub Action aktualisiert)
+   ===================================================================== */
+class PriceService {
+  constructor(){ this.data={updated:null,prices:{},errors:{}}; }
+  async load(){
+    try{
+      const r=await fetch('data/prices.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) this.data=await r.json();
+    }catch(e){ /* z. B. lokal geöffnet: keine Kursdatei verfügbar */ }
+  }
+  get(key){ return (this.data.prices||{})[key]||null; }
+}
+
+/* =====================================================================
+   Steuerrechner: Abgeltungsteuer, Soli, Kirchensteuer, Teilfreistellung
+   ===================================================================== */
+class TaxCalculator {
+  static SOLI = 0.055;
+  static TF_OPTIONS = [[0,'0 % Aktie/Sonstige'],[0.30,'30 % Aktienfonds'],[0.15,'15 % Mischfonds'],[0.60,'60 % Immobilienfonds'],[0.80,'80 % Immo (Ausland)']];
+  /** Vorschlag für die Teilfreistellung anhand der Anlageklasse */
+  static defaultTf(assetClass){ return /FUND|ETF/i.test(assetClass||'') ? 0.30 : 0; }
+  constructor(allowance,used,church){
+    this.allowance=allowance; this.used=used; this.church=church; // church: 0 | 0.08 | 0.09
+  }
+  get remaining(){ return Math.max(0,this.allowance-this.used); }
+  /** Gesamtsteuersatz: KapESt (mit KiSt-Abzug) + Soli + Kirchensteuer */
+  get rate(){ const kest=0.25/(1+0.25*this.church); return kest*(1+TaxCalculator.SOLI+this.church); }
+  /** Steuer auf einen Gewinn nach Teilfreistellung und Restfreibetrag */
+  tax(gain,tf){ return Math.max(0,gain*(1-tf)-this.remaining)*this.rate; }
+  /**
+   * FIFO-Verkaufsplan: Wie viele Stück müssen verkauft werden, bis der steuerpflichtige
+   * Gewinn (nach Teilfreistellung) genau dem Restfreibetrag entspricht?
+   * Rückgabe: {shares, gain, all} – all=true: auch der Komplettverkauf schöpft ihn nicht aus.
+   */
+  plan(lots,price,tf){
+    const need=this.remaining/(1-tf); // nötiger Bruttogewinn vor Teilfreistellung
+    if(need<=0) return {shares:0,gain:0,all:false};
+    let shares=0, gain=0;
+    for(const l of lots){
+      const g=price-l.cost; // Gewinn je Stück dieses Lots
+      const room=need-gain;
+      if(g>0 && g*l.shares>=room){ shares+=room/g; gain+=room; return {shares,gain,all:false}; }
+      shares+=l.shares; gain+=g*l.shares;
+    }
+    return {shares,gain,all:true};
+  }
+}
+
+/* =====================================================================
+   App – verbindet Speicher, Auswertung und Oberfläche
+   ===================================================================== */
+class App {
+  constructor(){
+    this.store=new Store(); this.charts=new Charts(); this.prices=new PriceService();
+    this.all=[]; this.view=[]; this.an=null;
+    // Einstellungen des Freibetrag-Rechners (lokal gespeichert)
+    this.taxCfg=Object.assign({allowance:1000,used:0,church:0,tf:{},px:{}},JSON.parse(localStorage.getItem('taxCfg')||'{}'));
+    this.$=id=>document.getElementById(id);
+    this.posTable=new DataTable(this.$('posTable'),[
+      {label:'Name',val:p=>p.name.toLowerCase(),html:p=>`${Fmt.esc(p.name)}<br><small style="color:var(--muted)">${Fmt.esc(p.symbol)}</small>`},
+      {label:'Status',val:p=>p.open?1:0,html:p=>`<span class="badge">${p.open?'offen':'geschlossen'}</span>`},
+      {label:'Stück',right:1,val:p=>p.shares,html:p=>Fmt.num(p.shares)},
+      {label:'Ø Kaufkurs',right:1,val:p=>p.avgBuy,html:p=>Fmt.eur(p.avgBuy)},
+      {label:'Gekauft',right:1,val:p=>p.buyAmt,html:p=>Fmt.eur(p.buyAmt)},
+      {label:'Verkauft',right:1,val:p=>p.sellAmt,html:p=>Fmt.eur(p.sellAmt)},
+      {label:'Netto investiert',right:1,val:p=>p.netInvested,html:p=>Fmt.eur(p.netInvested)},
+      {label:'Dividenden',right:1,val:p=>p.dividends,html:p=>`<span class="${Fmt.cls(p.dividends)}">${Fmt.eur(p.dividends)}</span>`}
+    ],{sortIndex:6,searchFn:p=>(p.name+' '+p.symbol).toLowerCase()});
+    this.txTable=new DataTable(this.$('txTable'),[
+      {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
+      {label:'Typ',val:t=>Fmt.label(t.type),html:t=>`<span class="badge">${Fmt.esc(Fmt.label(t.type))}</span>`},
+      {label:'Name',val:t=>(t.name||t.counterparty).toLowerCase(),html:t=>Fmt.esc(t.name||t.counterparty)},
+      {label:'Stück',right:1,val:t=>t.shares,html:t=>t.shares?Fmt.num(t.shares):''},
+      {label:'Kurs',right:1,val:t=>t.price,html:t=>t.price?Fmt.eur(t.price):''},
+      {label:'Betrag',right:1,val:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Gebühr',right:1,val:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
+      {label:'Steuer',right:1,val:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
+      {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
+    ],{sortIndex:0,pageSize:30,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
+  }
+
+  async init(){
+    await this.store.open();
+    this.bind();
+    this.applyTheme(localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+    await this.prices.load();
+    await this.reload();
+  }
+
+  /* ---------- Ereignisse ---------- */
+  bind(){
+    const pick=()=>this.$('file').click();
+    ['btnUpload','btnUpload2','btnUpload3'].forEach(id=>this.$(id).onclick=pick);
+    this.$('file').onchange=e=>{ this.handleFiles([...e.target.files]); e.target.value=''; };
+    this.$('btnTheme').onclick=()=>this.applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark',true);
+    this.$('period').onchange=()=>this.render();
+    this.$('typeFilter').onchange=()=>this.renderTxTable();
+    this.$('tabs').onclick=e=>{
+      const b=e.target.closest('button'); if(!b) return;
+      document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x===b));
+      document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));
+      setTimeout(()=>this.charts.resizeAll(),30);
+    };
+    const drop=this.$('drop');
+    ['dragover','dragenter'].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+    ['dragleave','drop'].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+    document.addEventListener('drop',e=>this.handleFiles([...e.dataTransfer.files]));
+    // Freibetrag-Rechner
+    const cfg=this.taxCfg;
+    this.$('taxAllowance').value=cfg.allowance; this.$('taxUsed').value=cfg.used; this.$('taxChurch').value=String(cfg.church);
+    ['taxAllowance','taxUsed','taxChurch'].forEach(id=>this.$(id).onchange=()=>{
+      cfg.allowance=Math.max(0,parseFloat(this.$('taxAllowance').value)||0);
+      cfg.used=Math.max(0,parseFloat(this.$('taxUsed').value)||0);
+      cfg.church=parseFloat(this.$('taxChurch').value)||0;
+      this.saveTaxCfg(); this.renderTax();
+    });
+    this.$('btnUsedEstimate').onclick=()=>{
+      const y=String(new Date().getFullYear());
+      const sum=this.all.filter(t=>t.year===y&&(t.kind==='dividend'||t.kind==='interest')).reduce((a,t)=>a+t.amount,0);
+      cfg.used=Math.max(0,Math.round(sum*100)/100); this.$('taxUsed').value=cfg.used;
+      this.saveTaxCfg(); this.renderTax(); this.toast(`Dividenden + Zinsen ${y}: ${Fmt.eur(sum)} (Schätzung, bitte prüfen)`);
+    };
+    this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.toast('Kurse neu geladen'); };
+    this.$('btnIsins').onclick=()=>this.exportIsins();
+    this.$('taxTable').addEventListener('change',e=>{
+      const el=e.target, k=el.dataset.k; if(!k) return;
+      if(el.classList.contains('tf')) cfg.tf[k]=parseFloat(el.value);
+      else { const v=parseFloat(el.value.replace(',','.')); if(isNaN(v)||v<=0) delete cfg.px[k]; else cfg.px[k]=v; }
+      this.saveTaxCfg(); this.renderTax();
+    });
+    this.$('btnExportCsv').onclick=()=>this.exportCsv();
+    this.$('btnExportJson').onclick=()=>this.download('depot-backup.json',JSON.stringify(this.all.map(t=>t.raw)),'application/json');
+    this.$('btnClear').onclick=async()=>{
+      if(confirm('Wirklich alle gespeicherten Daten löschen?')){ await this.store.clear(); localStorage.removeItem('importLog'); await this.reload(); this.toast('Alle Daten gelöscht'); }
+    };
+  }
+
+  applyTheme(t,rerender){
+    document.documentElement.dataset.theme=t; localStorage.setItem('theme',t);
+    if(rerender) this.render();
+  }
+
+  toast(msg){ const t=this.$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(this._t); this._t=setTimeout(()=>t.classList.remove('show'),4500); }
+
+  /* ---------- Import ---------- */
+  async handleFiles(files){
+    let added=0, skipped=0; const errors=[];
+    for(const f of files){
+      try{
+        const text=await f.text();
+        const raws=f.name.toLowerCase().endsWith('.json')?JSON.parse(text):CsvParser.parse(text);
+        const items=raws.map(r=>Transaction.from(r)).filter(Boolean);
+        if(!items.length){ errors.push(`${f.name}: keine gültigen Zeilen`); continue; }
+        const r=await this.store.addNew(items);
+        added+=r.added; skipped+=r.skipped; this.logImport(f.name,r);
+      }catch(e){ errors.push(`${f.name}: ${e.message}`); }
+    }
+    await this.reload();
+    this.toast(`${added} neu gespeichert, ${skipped} bereits vorhanden`+(errors.length?` – Fehler: ${errors.join('; ')}`:''));
+  }
+
+  logImport(name,r){
+    const log=JSON.parse(localStorage.getItem('importLog')||'[]');
+    log.unshift({when:new Date().toLocaleString('de-DE'),name,added:r.added,skipped:r.skipped});
+    localStorage.setItem('importLog',JSON.stringify(log.slice(0,30)));
+  }
+
+  /* ---------- Daten laden / filtern ---------- */
+  async reload(){
+    this.all=(await this.store.getAll()).sort((a,b)=>a.ts-b.ts);
+    new Analytics(this.all); // setzt t.kind
+    const cur=this.all.find(t=>t.currency)?.currency; if(cur) Fmt.currency=cur;
+    this.buildPeriods();
+    this.buildTypeFilter();
+    this.render();
+  }
+
+  buildPeriods(){
+    const sel=this.$('period'), keep=sel.value;
+    const years=[...new Set(this.all.map(t=>t.year))].sort().reverse();
+    sel.innerHTML='<option value="all">Gesamter Zeitraum</option><option value="12m">Letzte 12 Monate</option>'+years.map(y=>`<option value="${y}">${y}</option>`).join('');
+    if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
+  }
+
+  buildTypeFilter(){
+    const sel=this.$('typeFilter'), keep=sel.value;
+    const types=[...new Set(this.all.map(t=>t.type))].sort();
+    sel.innerHTML='<option value="">Alle Typen</option>'+types.map(t=>`<option value="${Fmt.esc(t)}">${Fmt.esc(Fmt.label(t))}</option>`).join('');
+    if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
+  }
+
+  filtered(){
+    const p=this.$('period').value;
+    if(p==='all') return this.all;
+    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); return this.all.filter(t=>t.ts>=c.getTime()); }
+    return this.all.filter(t=>t.year===p);
+  }
+
+  /* ---------- Rendering ---------- */
+  render(){
+    const has=this.all.length>0;
+    this.$('empty').style.display=has?'none':'block';
+    document.querySelectorAll('.tab').forEach(t=>t.style.visibility=has||t.id==='tab-data'?'visible':'hidden');
+    this.view=this.filtered(); this.an=new Analytics(this.view);
+    this.renderData();
+    if(!has) return;
+    this.renderOverview(); this.renderDepot(); this.renderIncome(); this.renderSpend(); this.renderTxTable(); this.renderTax();
+  }
+
+  kpi(label,value,sub='',cls=''){ return `<div class="card kpi"><div class="label">${label}</div><div class="value ${cls}">${value}</div><div class="sub">${sub}</div></div>`; }
+
+  renderOverview(){
+    const s=this.an.summary(), ms=this.an.months(), L=ms.map(Fmt.month);
+    this.$('kpiOverview').innerHTML=
+      this.kpi('Einzahlungen',Fmt.eur(s.deposit))+this.kpi('Auszahlungen',Fmt.eur(s.withdrawal))+
+      this.kpi('Netto-Einzahlung',Fmt.eur(s.net),'',Fmt.cls(s.net))+this.kpi('Netto investiert',Fmt.eur(s.netInvested),`Käufe ${Fmt.eur(s.buy)}`)+
+      this.kpi('Erträge',Fmt.eur(s.income),`Dividenden ${Fmt.eur(s.dividend)}`,'pos')+this.kpi('Gebühren + Steuern',Fmt.eur(s.fees+s.taxes),`Gebühren ${Fmt.eur(s.fees)}`)+
+      this.kpi('Transaktionen',Fmt.num(s.count,0),s.first?`${Fmt.date(s.first)} – ${Fmt.date(s.last)}`:'');
+    const dep=this.an.kindSeries('deposit'), wd=this.an.kindSeries('withdrawal');
+    const buy=this.an.kindSeries('buy'), sell=this.an.kindSeries('sell');
+    this.charts.draw('cCum','line',{labels:L,datasets:[
+      {label:'Netto-Einzahlungen',data:this.an.cumulative(dep.map((v,i)=>v-wd[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.25,pointRadius:0},
+      {label:'Netto investiert',data:this.an.cumulative(buy.map((v,i)=>v-sell[i])),borderColor:PALETTE[2],tension:.25,pointRadius:0}]},{legend:1});
+    this.charts.draw('cFlow','bar',{labels:L,datasets:[
+      {label:'Einzahlungen',data:dep,backgroundColor:PALETTE[1]},
+      {label:'Auszahlungen',data:wd.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    const types=this.an.groupSum(()=>true,t=>Fmt.label(t.type),t=>Math.abs(t.amount));
+    this.charts.draw('cTypes','doughnut',{labels:types.map(x=>x[0]),datasets:[{data:types.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.charts.draw('cCount','bar',{labels:L,datasets:[{label:'Transaktionen',data:this.an.series(()=>true,()=>1),backgroundColor:PALETTE[0]}]},{plain:1});
+    const y=this.an.yearly();
+    this.$('yearTable').innerHTML='<table><thead><tr>'+['Jahr','Einzahlungen','Auszahlungen','Käufe','Verkäufe','Erträge','Gebühren','Steuern'].map((h,i)=>`<th class="${i?'r':''}">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      y.map(r=>`<tr><td>${r.year}</td>${[r.deposit,r.withdrawal,r.buy,r.sell,r.income,r.fees,r.taxes].map(v=>`<td class="r">${Fmt.eur(v)}</td>`).join('')}</tr>`).join('')+'</tbody></table>';
+  }
+
+  renderDepot(){
+    const s=this.an.summary(), pos=this.an.positions(), L=this.an.months().map(Fmt.month);
+    const open=pos.filter(p=>p.open);
+    this.$('kpiDepot').innerHTML=
+      this.kpi('Offene Positionen',open.length,`${pos.length} insgesamt`)+this.kpi('Käufe',Fmt.eur(s.buy))+
+      this.kpi('Verkäufe',Fmt.eur(s.sell))+this.kpi('Netto investiert',Fmt.eur(s.netInvested))+
+      this.kpi('Dividenden',Fmt.eur(s.dividend),'','pos');
+    const top=[...pos].filter(p=>p.netInvested>0).sort((a,b)=>b.netInvested-a.netInvested).slice(0,10);
+    this.charts.draw('cTop','bar',{labels:top.map(p=>p.name.slice(0,26)),datasets:[{label:'Netto investiert',data:top.map(p=>p.netInvested),backgroundColor:PALETTE[0]}]},{horizontal:1});
+    this.charts.draw('cBuySell','bar',{labels:L,datasets:[
+      {label:'Käufe',data:this.an.kindSeries('buy'),backgroundColor:PALETTE[0]},
+      {label:'Verkäufe',data:this.an.kindSeries('sell'),backgroundColor:PALETTE[2]}]},{legend:1});
+    const ac=this.an.groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
+    this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.posTable.setData(pos);
+  }
+
+  renderIncome(){
+    const s=this.an.summary(), L=this.an.months().map(Fmt.month);
+    const div=this.an.kindSeries('dividend'), int=this.an.kindSeries('interest');
+    this.$('kpiIncome').innerHTML=
+      this.kpi('Erträge gesamt',Fmt.eur(s.income),'','pos')+this.kpi('Dividenden',Fmt.eur(s.dividend))+this.kpi('Zinsen',Fmt.eur(s.interest))+
+      this.kpi('Ø pro Monat',Fmt.eur(L.length?s.income/L.length:0));
+    this.charts.draw('cInc','bar',{labels:L,datasets:[
+      {label:'Dividenden',data:div,backgroundColor:PALETTE[1]},{label:'Zinsen',data:int,backgroundColor:PALETTE[5]}]},{stacked:1,legend:1});
+    this.charts.draw('cIncCum','line',{labels:L,datasets:[{label:'Kumuliert',data:this.an.cumulative(div.map((v,i)=>v+int[i])),borderColor:PALETTE[1],backgroundColor:PALETTE[1]+'22',fill:true,tension:.25,pointRadius:0}]});
+    const top=this.an.groupSum(t=>t.kind==='dividend',t=>t.name||t.symbol,t=>t.amount).slice(0,10);
+    this.charts.draw('cDivTop','bar',{labels:top.map(x=>x[0].slice(0,26)),datasets:[{label:'Dividenden',data:top.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
+  }
+
+  renderSpend(){
+    const s=this.an.summary(), L=this.an.months().map(Fmt.month);
+    this.$('kpiSpend').innerHTML=
+      this.kpi('Kartenzahlungen',Fmt.eur(s.card))+this.kpi('Gebühren',Fmt.eur(s.fees))+this.kpi('Steuern',Fmt.eur(s.taxes))+
+      this.kpi('Ø Kartenausgaben / Monat',Fmt.eur(L.length?s.card/L.length:0));
+    this.charts.draw('cCard','bar',{labels:L,datasets:[{label:'Kartenzahlungen',data:this.an.kindSeries('card'),backgroundColor:PALETTE[3]}]});
+    const merch=this.an.groupSum(t=>t.kind==='card',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    this.charts.draw('cMerch','bar',{labels:merch.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:merch.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
+    const mcc=this.an.groupSum(t=>t.kind==='card',t=>t.mcc?(MCC_LABELS[t.mcc]||'MCC '+t.mcc):'Ohne Branche',Analytics.value).slice(0,10);
+    this.charts.draw('cMcc','doughnut',{labels:mcc.map(x=>x[0]),datasets:[{data:mcc.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.charts.draw('cCost','bar',{labels:L,datasets:[
+      {label:'Gebühren',data:this.an.series(()=>true,t=>Math.abs(t.fee)),backgroundColor:PALETTE[2]},
+      {label:'Steuern',data:this.an.series(()=>true,t=>Math.abs(t.tax)),backgroundColor:PALETTE[4]}]},{stacked:1,legend:1});
+  }
+
+  /* ---------- Freibetrag-Rechner ---------- */
+  saveTaxCfg(){ localStorage.setItem('taxCfg',JSON.stringify(this.taxCfg)); }
+
+  renderTax(){
+    const cfg=this.taxCfg, calc=new TaxCalculator(cfg.allowance,cfg.used,cfg.church);
+    const pct=v=>Fmt.num(v*100,3)+' %';
+    this.$('taxSummary').innerHTML=`Restfreibetrag: <b>${Fmt.eur(calc.remaining)}</b> · Steuersatz auf steuerpflichtige Gewinne inkl. Soli`+
+      `${cfg.church?' und Kirchensteuer':''}: <b>${pct(calc.rate)}</b>`+(calc.remaining<=0?' · <span class="neg">Freibetrag bereits ausgeschöpft</span>':'');
+    const upd=this.prices.data.updated;
+    this.$('priceInfo').textContent=upd?`Kurse vom ${new Date(upd).toLocaleString('de-DE')}`:'Keine Kursdatei gefunden – Kurse manuell eintragen';
+
+    const an=new Analytics(this.all), lotsMap=an.lots();
+    const rows=an.positions().filter(p=>p.open).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{
+      const k=p.symbol||p.name, lots=lotsMap.get(k)||[];
+      const shares=lots.reduce((s,l)=>s+l.shares,0), cost=lots.reduce((s,l)=>s+l.shares*l.cost,0);
+      const auto=this.prices.get(k), manual=cfg.px[k], price=manual??(auto&&auto.price);
+      const tf=cfg.tf[k]??TaxCalculator.defaultTf(p.assetClass);
+      const opts=TaxCalculator.TF_OPTIONS.map(([v,l])=>`<option value="${v}" ${v===tf?'selected':''}>${l}</option>`).join('');
+      const src=manual?'<span class="badge" title="manuell">✎</span> ':(auto?'':'');
+      let cells=`<td>${Fmt.esc(p.name)}<br><small style="color:var(--muted)">${Fmt.esc(p.symbol)}</small></td>
+        <td><select class="tf" data-k="${Fmt.esc(k)}">${opts}</select></td>
+        <td class="r">${Fmt.num(shares)}</td>
+        <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
+        <td class="r">${Fmt.eur(cost)}</td>`;
+      if(!price) return `<tr>${cells}<td class="r" colspan="5" style="color:var(--muted)">Kurs fehlt</td></tr>`;
+      const gain=shares*price-cost, plan=calc.plan(lots,price,tf);
+      const noGain=plan.all&&plan.gain<=0;
+      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain;
+      cells+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
+        <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
+        <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
+        <td class="r">${Fmt.eur(realized*(1-tf))}</td>
+        <td class="r">${Fmt.eur(calc.tax(gain,tf))}</td>`;
+      return `<tr>${cells}</tr>`;
+    });
+    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
+    this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,i)=>`<th class="${i>1?'r':''}" style="cursor:default">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      (rows.join('')||'<tr><td colspan="10" style="color:var(--muted)">Keine offenen Positionen</td></tr>')+'</tbody>';
+  }
+
+  /** ISIN-Liste der offenen Positionen für den automatischen Kursabruf (data/isins.txt) */
+  exportIsins(){
+    const isins=[...new Set(new Analytics(this.all).positions().filter(p=>p.open).map(p=>p.symbol).filter(s=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(s)))];
+    if(!isins.length){ this.toast('Keine ISINs in den offenen Positionen gefunden'); return; }
+    this.download('isins.txt',isins.join('\n')+'\n','text/plain');
+    this.toast(`${isins.length} ISINs exportiert – als data/isins.txt ins Repo hochladen`);
+  }
+
+  renderTxTable(){
+    const ty=this.$('typeFilter').value;
+    this.txTable.setData(this.view.filter(t=>!ty||t.type===ty));
+  }
+
+  renderData(){
+    const n=this.all.length;
+    this.$('dataInfo').innerHTML=n?`<b>${Fmt.num(n,0)}</b> Transaktionen gespeichert (${Fmt.date(this.all[0].date)} – ${Fmt.date(this.all[n-1].date)})`:'Noch keine Daten gespeichert.';
+    const log=JSON.parse(localStorage.getItem('importLog')||'[]');
+    this.$('importLog').innerHTML=log.length?'<table><thead><tr><th>Zeitpunkt</th><th>Datei</th><th class="r">Neu</th><th class="r">Übersprungen</th></tr></thead><tbody>'+
+      log.map(l=>`<tr><td>${l.when}</td><td>${Fmt.esc(l.name)}</td><td class="r pos">${l.added}</td><td class="r">${l.skipped}</td></tr>`).join('')+'</tbody></table>':'<span style="color:var(--muted)">Noch keine Importe.</span>';
+  }
+
+  /* ---------- Export ---------- */
+  download(name,content,mime){
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([content],{type:mime})); a.download=name; a.click(); URL.revokeObjectURL(a.href);
+  }
+  exportCsv(){
+    if(!this.all.length) return;
+    const cols=Object.keys(this.all[0].raw), q=v=>`"${String(v??'').replace(/"/g,'""')}"`;
+    const csv=[cols.join(','),...this.all.map(t=>cols.map(c=>q(t.raw[c])).join(','))].join('\n');
+    this.download('transaktionen.csv',csv,'text/csv');
+  }
+}
+
+new App().init();
+</script>
+</body>
+</html>

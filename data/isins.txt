@@ -1,0 +1,2 @@
+# ISINs für den automatischen Kursabruf, eine pro Zeile.
+# In der App: Reiter "Freibetrag-Rechner" -> "ISIN-Liste laden" und den Inhalt hier einfügen.
