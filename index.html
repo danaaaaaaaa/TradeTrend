@@ -92,6 +92,13 @@
   <!-- Depot -->
   <section class="tab" id="tab-depot">
     <div class="grid kpis" id="kpiDepot"></div>
+    <div class="grid kpis" id="kpiHist"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Depotwert vs. Einstand (Vergangenheit)</h3><div class="chart"><canvas id="cHistVal"></canvas></div></div>
+      <div class="card"><h3>Unrealisierter Gewinn/Verlust im Zeitverlauf</h3><div class="chart"><canvas id="cHistGain"></canvas></div></div>
+      <div class="card"><h3>Wert je Position (gestapelt)</h3><div class="chart"><canvas id="cHistPos"></canvas></div></div>
+    </div>
+    <p id="histNote" style="color:var(--muted);font-size:12.5px;margin:-4px 0 14px"></p>
     <div class="grid charts">
       <div class="card"><h3>Top 10 Positionen (netto investiert)</h3><div class="chart"><canvas id="cTop"></canvas></div></div>
       <div class="card"><h3>Käufe &amp; Verkäufe pro Monat</h3><div class="chart"><canvas id="cBuySell"></canvas></div></div>
@@ -480,14 +487,71 @@ class DataTable {
    Kursdaten: liest data/prices.json (wird per GitHub Action aktualisiert)
    ===================================================================== */
 class PriceService {
-  constructor(){ this.data={updated:null,prices:{},errors:{}}; }
+  constructor(){ this.data={updated:null,prices:{},errors:{}}; this.hist={updated:null,series:{}}; }
   async load(){
-    try{
-      const r=await fetch('data/prices.json?t='+Date.now(),{cache:'no-store'});
-      if(r.ok) this.data=await r.json();
-    }catch(e){ /* z. B. lokal geöffnet: keine Kursdatei verfügbar */ }
+    // z. B. lokal geöffnet: Dateien nicht verfügbar -> es bleibt bei leeren Daten
+    this.data=await this._fetch('data/prices.json')||this.data;
+    this.hist=await this._fetch('data/history.json')||this.hist;
+  }
+  async _fetch(url){
+    try{ const r=await fetch(url+'?t='+Date.now(),{cache:'no-store'}); return r.ok?await r.json():null; }
+    catch(e){ return null; }
   }
   get(key){ return (this.data.prices||{})[key]||null; }
+  /** Wochenverlauf einer Position: {d:[Tage seit 1970], c:[Kurse in EUR]} */
+  series(key){ return (this.hist.series||{})[key]||null; }
+}
+
+/* =====================================================================
+   Depotverlauf (nur Vergangenheit): Wert und Einstand je Stichtag
+   Kurs je Stichtag: letzter Wochenschlusskurs; ohne Kursverlauf der letzte Handelskurs
+   ===================================================================== */
+class DepotHistory {
+  constructor(tx,priceService){ this.tx=tx; this.prices=priceService; }
+  /** Letzter Schlusskurs bis einschließlich Tag `day` (Binärsuche), sonst null */
+  static lookup(series,day){
+    if(!series||day<series.d[0]) return null;
+    let lo=0, hi=series.d.length-1;
+    while(lo<hi){ const mid=(lo+hi+1)>>1; if(series.d[mid]<=day) lo=mid; else hi=mid-1; }
+    return series.c[lo];
+  }
+  /**
+   * Berechnet je Stichtag (wöchentlich ab erstem Kauf bis heute):
+   * {dates[], value[], cost[], byKey: Map(key -> Werte), names: Map(key -> Name), fallbackKeys: Set}
+   */
+  compute(){
+    const trades=this.tx.filter(t=>(t.kind==='buy'||t.kind==='sell')&&(t.symbol||t.name)&&t.shares)
+      .sort((a,b)=>a.ts-b.ts);
+    if(!trades.length) return null;
+    const DAY=86400000, today=Date.now();
+    const grid=[]; for(let ts=trades[0].ts; ts<today; ts+=7*DAY) grid.push(ts); grid.push(today);
+    const lots=new Map(), lastPrice=new Map(), names=new Map(), fallbackKeys=new Set();
+    const out={dates:[],value:[],cost:[],byKey:new Map(),names,fallbackKeys};
+    let i=0;
+    for(const ts of grid){
+      // alle Trades bis zum Stichtag einarbeiten (FIFO-Lots je Position)
+      while(i<trades.length&&trades[i].ts<=ts){
+        const t=trades[i++], k=t.symbol||t.name, sh=Math.abs(t.shares), px=Math.abs(t.amount)/sh;
+        names.set(k,t.name||k); lastPrice.set(k,px);
+        if(!lots.has(k)) lots.set(k,[]);
+        const q=lots.get(k);
+        if(t.kind==='buy') q.push({shares:sh,cost:px});
+        else { let rest=sh; while(rest>1e-9&&q.length){ const take=Math.min(q[0].shares,rest); q[0].shares-=take; rest-=take; if(q[0].shares<=1e-9) q.shift(); } }
+      }
+      const day=Math.floor(ts/DAY);
+      let value=0, cost=0;
+      for(const [k,q] of lots){
+        const sh=q.reduce((s,l)=>s+l.shares,0); if(sh<=1e-9) continue;
+        let px=DepotHistory.lookup(this.prices.series(k),day);
+        if(px==null){ px=lastPrice.get(k); fallbackKeys.add(k); }
+        const v=sh*px; value+=v; cost+=q.reduce((s,l)=>s+l.shares*l.cost,0);
+        if(!out.byKey.has(k)) out.byKey.set(k,[]);
+        const arr=out.byKey.get(k); arr[out.dates.length]=v;
+      }
+      out.dates.push(ts); out.value.push(value); out.cost.push(cost);
+    }
+    return out;
+  }
 }
 
 /* =====================================================================
@@ -726,6 +790,54 @@ class App {
     const ac=this.an.groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
     this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
     this.posTable.setData(pos);
+    this.renderHistory();
+  }
+
+  /** Grenzen des gewählten Zeitraums als Zeitstempel [von, bis] */
+  periodBounds(){
+    const p=this.$('period').value, now=Date.now();
+    if(p==='all') return [0,now];
+    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); return [c.getTime(),now]; }
+    return [new Date(+p,0,1).getTime(),new Date(+p+1,0,1).getTime()-1];
+  }
+
+  /** Depotwert-Entwicklung in der Vergangenheit (ohne Prognose) */
+  renderHistory(){
+    const ids=['cHistVal','cHistGain','cHistPos'];
+    const clear=()=>{ this.$('kpiHist').innerHTML=''; this.$('histNote').textContent=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); };
+    const h=new DepotHistory(this.all,this.prices).compute();
+    if(!h) return clear();
+    const [from,to]=this.periodBounds();
+    const idx=h.dates.map((_,i)=>i).filter(i=>h.dates[i]>=from&&h.dates[i]<=to);
+    if(!idx.length) return clear();
+
+    const L=idx.map(i=>Fmt.date(new Date(h.dates[i]).toISOString().slice(0,10)));
+    const val=idx.map(i=>h.value[i]), cost=idx.map(i=>h.cost[i]), gain=val.map((v,j)=>v-cost[j]);
+    const last=h.value.length-1, gNow=h.value[last]-h.cost[last], pctNow=h.cost[last]?gNow/h.cost[last]*100:0;
+    this.$('kpiHist').innerHTML=
+      this.kpi('Aktueller Depotwert',Fmt.eur(h.value[last]),'Wertpapiere, ohne Cash')+
+      this.kpi('Einstand (gehaltene Stücke)',Fmt.eur(h.cost[last]))+
+      this.kpi('Unrealisierter Gewinn',Fmt.eur(gNow),`${Fmt.num(pctNow,1)} %`,Fmt.cls(gNow));
+
+    this.charts.draw('cHistVal','line',{labels:L,datasets:[
+      {label:'Depotwert',data:val,borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0},
+      {label:'Einstand',data:cost,borderColor:PALETTE[2],borderDash:[5,4],tension:.2,pointRadius:0}]},{legend:1});
+    this.charts.draw('cHistGain','line',{labels:L,datasets:[
+      {label:'Unrealisierter Gewinn',data:gain,borderColor:PALETTE[0],fill:{target:'origin',above:PALETTE[1]+'33',below:PALETTE[3]+'33'},tension:.2,pointRadius:0}]});
+
+    // Wert je Position: die 8 größten einzeln, der Rest als "Übrige"
+    const series=[...h.byKey.entries()].map(([k,arr])=>({k,data:idx.map(i=>arr[i]||0)}));
+    series.sort((a,b)=>Math.max(...b.data)-Math.max(...a.data));
+    const top=series.slice(0,8), rest=series.slice(8);
+    const sets=top.map((s,n)=>({label:(h.names.get(s.k)||s.k).slice(0,22),data:s.data,backgroundColor:PALETTE[n]+'cc',borderColor:PALETTE[n],fill:true,pointRadius:0,tension:.2}));
+    if(rest.length) sets.push({label:'Übrige',data:idx.map((_,j)=>rest.reduce((a,s)=>a+s.data[j],0)),backgroundColor:PALETTE[9]+'cc',borderColor:PALETTE[9],fill:true,pointRadius:0,tension:.2});
+    this.charts.draw('cHistPos','line',{labels:L,datasets:sets},{stacked:1,legend:1});
+
+    const hasHist=Object.keys(this.prices.hist.series||{}).length>0;
+    this.$('histNote').textContent=!hasHist
+      ? 'Kein Kursverlauf (data/history.json) geladen – Werte beruhen auf den jeweils letzten eigenen Handelskursen.'
+      : 'Wochenschlusskurse, nur Wertpapiere ohne Cash; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt.'
+        +(h.fallbackKeys.size?` Bei ${h.fallbackKeys.size} Position(en) fehlt der Kursverlauf (zeitweise) – dort gilt der letzte eigene Handelskurs.`:'');
   }
 
   renderIncome(){
@@ -796,10 +908,10 @@ class App {
       (rows.join('')||'<tr><td colspan="10" style="color:var(--muted)">Keine offenen Positionen</td></tr>')+'</tbody>';
   }
 
-  /** ISIN-Liste der offenen Positionen für den automatischen Kursabruf (data/isins.txt) */
+  /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */
   exportIsins(){
-    const isins=[...new Set(new Analytics(this.all).positions().filter(p=>p.open).map(p=>p.symbol).filter(s=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(s)))];
-    if(!isins.length){ this.toast('Keine ISINs in den offenen Positionen gefunden'); return; }
+    const isins=[...new Set(new Analytics(this.all).positions().map(p=>p.symbol).filter(s=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(s)))];
+    if(!isins.length){ this.toast('Keine ISINs in den Positionen gefunden'); return; }
     this.download('isins.txt',isins.join('\n')+'\n','text/plain');
     this.toast(`${isins.length} ISINs exportiert – als data/isins.txt ins Repo hochladen`);
   }
