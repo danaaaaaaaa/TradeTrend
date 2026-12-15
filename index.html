@@ -33,6 +33,8 @@
   .kpi .label{font-size:12px;color:var(--muted)}
   .kpi .value{font-size:21px;font-weight:700;margin-top:2px}
   .kpi .sub{font-size:12px;color:var(--muted)}
+  .big .kpi .value{font-size:27px}
+  .big .kpi{border-left:4px solid var(--accent)}
   .pos{color:var(--pos)}.neg{color:var(--neg)}
   .chart{position:relative;height:290px}
   .tbl-tools{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
@@ -79,6 +81,7 @@
 
   <!-- Übersicht -->
   <section class="tab active" id="tab-overview">
+    <div class="grid kpis big" id="kpiNow"></div>
     <div class="grid kpis" id="kpiOverview"></div>
     <div class="grid charts">
       <div class="card"><h3>Kumulierte Netto-Einzahlungen &amp; Netto-Investition</h3><div class="chart"><canvas id="cCum"></canvas></div></div>
@@ -181,6 +184,13 @@
         <button id="btnExportJson">Backup (JSON)</button>
         <button class="danger" id="btnClear">Alle Daten löschen</button>
       </div>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <h3>Cash-Korrektur</h3>
+      <div class="row">
+        <label>Korrektur (€, auch negativ)<br><input type="number" id="cashAdj" step="0.01" value="0"></label>
+      </div>
+      <p style="color:var(--muted);font-size:12.5px;margin-bottom:0">Der Cash-Bestand ergibt sich aus der Summe aller Buchungen der CSV (Betrag + Gebühr + Steuer). Weicht er vom Saldo in deiner Banking-App ab, trage hier die Differenz ein.</p>
     </div>
     <div class="card"><h3>Import-Protokoll</h3><div class="tbl-wrap" id="importLog"></div></div>
   </section>
@@ -394,6 +404,15 @@ class Analytics {
     }
     return map;
   }
+  /** Letzter eigener Handelskurs je Position (tx muss zeitlich sortiert sein) */
+  lastTradePrices(){
+    const map=new Map();
+    for(const t of this.tx){
+      if((t.kind!=='buy'&&t.kind!=='sell')||!t.shares) continue;
+      const k=t.symbol||t.name; if(k) map.set(k,Math.abs(t.amount)/Math.abs(t.shares));
+    }
+    return map;
+  }
   /** Kennzahlen je Jahr */
   yearly(){
     const m=new Map();
@@ -598,6 +617,7 @@ class App {
     this.all=[]; this.view=[]; this.an=null;
     // Einstellungen des Freibetrag-Rechners (lokal gespeichert)
     this.taxCfg=Object.assign({allowance:1000,used:0,church:0,tf:{},px:{}},JSON.parse(localStorage.getItem('taxCfg')||'{}'));
+    this.cashAdj=parseFloat(localStorage.getItem('cashAdj'))||0; // manuelle Korrektur des Cash-Bestands
     this.$=id=>document.getElementById(id);
     this.posTable=new DataTable(this.$('posTable'),[
       {label:'Name',val:p=>p.name.toLowerCase(),html:p=>`${Fmt.esc(p.name)}<br><small style="color:var(--muted)">${Fmt.esc(p.symbol)}</small>`},
@@ -663,13 +683,18 @@ class App {
       cfg.used=Math.max(0,Math.round(sum*100)/100); this.$('taxUsed').value=cfg.used;
       this.saveTaxCfg(); this.renderTax(); this.toast(`Dividenden + Zinsen ${y}: ${Fmt.eur(sum)} (Schätzung, bitte prüfen)`);
     };
-    this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.toast('Kurse neu geladen'); };
+    this.$('cashAdj').value=this.cashAdj;
+    this.$('cashAdj').onchange=()=>{
+      this.cashAdj=parseFloat(this.$('cashAdj').value)||0;
+      localStorage.setItem('cashAdj',String(this.cashAdj)); this.renderNow();
+    };
+    this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.renderNow(); this.renderHistory(); this.toast('Kurse neu geladen'); };
     this.$('btnIsins').onclick=()=>this.exportIsins();
     this.$('taxTable').addEventListener('change',e=>{
       const el=e.target, k=el.dataset.k; if(!k) return;
       if(el.classList.contains('tf')) cfg.tf[k]=parseFloat(el.value);
       else { const v=parseFloat(el.value.replace(',','.')); if(isNaN(v)||v<=0) delete cfg.px[k]; else cfg.px[k]=v; }
-      this.saveTaxCfg(); this.renderTax();
+      this.saveTaxCfg(); this.renderTax(); this.renderNow(); this.renderHistory(); // Kurs wirkt auch auf Depotwert
     });
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
     this.$('btnExportJson').onclick=()=>this.download('depot-backup.json',JSON.stringify(this.all.map(t=>t.raw)),'application/json');
@@ -747,7 +772,37 @@ class App {
     this.view=this.filtered(); this.an=new Analytics(this.view);
     this.renderData();
     if(!has) return;
-    this.renderOverview(); this.renderDepot(); this.renderIncome(); this.renderSpend(); this.renderTxTable(); this.renderTax();
+    this.renderNow(); this.renderOverview(); this.renderDepot(); this.renderIncome(); this.renderSpend(); this.renderTxTable(); this.renderTax();
+  }
+
+  /* ---------- Aktueller Stand: Portfolio, Cash, Gesamtvermögen ---------- */
+  /** Cash = Summe aller Buchungen (Betrag + Gebühr + Steuer) plus manuelle Korrektur; unabhängig vom Zeitraumfilter */
+  cash(){ return this.all.reduce((s,t)=>s+t.amount+t.fee+t.tax,0)+this.cashAdj; }
+
+  /** Marktwert und Einstand der offenen Positionen. Kurs: manuell > prices.json > Verlauf > letzter Handelskurs */
+  currentPortfolio(){
+    const an=new Analytics(this.all), lots=an.lots(), last=an.lastTradePrices();
+    const r={value:0,cost:0,count:0,fallback:0};
+    for(const [k,q] of lots){
+      const sh=q.reduce((s,l)=>s+l.shares,0); if(sh<=1e-9) continue;
+      const hs=this.prices.series(k), auto=this.prices.get(k);
+      let px=this.taxCfg.px[k]??(auto&&auto.price)??(hs?hs.c[hs.c.length-1]:null);
+      if(px==null){ px=last.get(k); r.fallback++; }
+      r.count++; r.value+=sh*px; r.cost+=q.reduce((s,l)=>s+l.shares*l.cost,0);
+    }
+    return r;
+  }
+
+  renderNow(){
+    if(!this.all.length){ this.$('kpiNow').innerHTML=''; return; }
+    const p=this.currentPortfolio(), cash=this.cash();
+    const upd=this.prices.data.updated;
+    const stand=p.fallback?`${p.fallback} von ${p.count} Positionen ohne aktuellen Kurs (letzter Handelskurs)`:(upd?`Kurse vom ${new Date(upd).toLocaleDateString('de-DE')}`:'');
+    const gain=p.value-p.cost;
+    this.$('kpiNow').innerHTML=
+      this.kpi('Gesamtvermögen',Fmt.eur(p.value+cash),'Portfolio + Cash')+
+      this.kpi('Portfoliowert',Fmt.eur(p.value),`${stand}${stand?' · ':''}<span class="${Fmt.cls(gain)}">${Fmt.eur(gain)} unrealisiert</span>`)+
+      this.kpi('Cash',Fmt.eur(cash),'Summe der Buchungen laut CSV');
   }
 
   kpi(label,value,sub='',cls=''){ return `<div class="card kpi"><div class="label">${label}</div><div class="value ${cls}">${value}</div><div class="sub">${sub}</div></div>`; }
@@ -813,10 +868,10 @@ class App {
 
     const L=idx.map(i=>Fmt.date(new Date(h.dates[i]).toISOString().slice(0,10)));
     const val=idx.map(i=>h.value[i]), cost=idx.map(i=>h.cost[i]), gain=val.map((v,j)=>v-cost[j]);
-    const last=h.value.length-1, gNow=h.value[last]-h.cost[last], pctNow=h.cost[last]?gNow/h.cost[last]*100:0;
+    const cur=this.currentPortfolio(), gNow=cur.value-cur.cost, pctNow=cur.cost?gNow/cur.cost*100:0;
     this.$('kpiHist').innerHTML=
-      this.kpi('Aktueller Depotwert',Fmt.eur(h.value[last]),'Wertpapiere, ohne Cash')+
-      this.kpi('Einstand (gehaltene Stücke)',Fmt.eur(h.cost[last]))+
+      this.kpi('Aktueller Depotwert',Fmt.eur(cur.value),'Wertpapiere, ohne Cash')+
+      this.kpi('Einstand (gehaltene Stücke)',Fmt.eur(cur.cost))+
       this.kpi('Unrealisierter Gewinn',Fmt.eur(gNow),`${Fmt.num(pctNow,1)} %`,Fmt.cls(gNow));
 
     this.charts.draw('cHistVal','line',{labels:L,datasets:[
