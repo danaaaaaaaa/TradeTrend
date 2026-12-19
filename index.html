@@ -133,6 +133,7 @@
         <button id="btnUsedEstimate" title="Summe aus Dividenden und Zinsen des laufenden Jahres laut CSV, ohne Teilfreistellung">Genutzt aus CSV schätzen</button>
       </div>
       <p id="taxSummary" style="color:var(--muted);font-size:13px;margin:12px 0 0"></p>
+      <div id="usedBreakdown" class="tbl-wrap"></div>
     </div>
     <div class="card" style="margin-bottom:14px">
       <div class="row" style="justify-content:space-between">
@@ -403,6 +404,30 @@ class Analytics {
       }
     }
     return map;
+  }
+  /**
+   * Realisierte Gewinne/Verluste je Verkauf nach FIFO (ohne Gebühren): [{key,name,date,year,proceeds,cost,gain,assetClass,incomplete}]
+   * incomplete=true: Der Verkauf übersteigt die Käufe in der CSV (Historie unvollständig) – Einstand dann zu niedrig.
+   */
+  realized(){
+    const lots=new Map(), out=[];
+    for(const t of this.tx){
+      if(t.kind!=='buy'&&t.kind!=='sell') continue;
+      const k=t.symbol||t.name, sh=Math.abs(t.shares);
+      if(!k||!sh) continue;
+      if(!lots.has(k)) lots.set(k,[]);
+      const q=lots.get(k);
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Math.abs(t.amount)/sh}); continue; }
+      let rest=sh, cost=0;
+      while(rest>1e-9&&q.length){
+        const take=Math.min(q[0].shares,rest);
+        cost+=take*q[0].cost; q[0].shares-=take; rest-=take;
+        if(q[0].shares<=1e-9) q.shift();
+      }
+      const proceeds=Math.abs(t.amount);
+      out.push({key:k,name:t.name||k,date:t.date,year:t.year,proceeds,cost,gain:proceeds-cost,assetClass:t.assetClass,incomplete:rest>1e-6});
+    }
+    return out;
   }
   /** Letzter eigener Handelskurs je Position (tx muss zeitlich sortiert sein) */
   lastTradePrices(){
@@ -678,10 +703,10 @@ class App {
       this.saveTaxCfg(); this.renderTax();
     });
     this.$('btnUsedEstimate').onclick=()=>{
-      const y=String(new Date().getFullYear());
-      const sum=this.all.filter(t=>t.year===y&&(t.kind==='dividend'||t.kind==='interest')).reduce((a,t)=>a+t.amount,0);
-      cfg.used=Math.max(0,Math.round(sum*100)/100); this.$('taxUsed').value=cfg.used;
-      this.saveTaxCfg(); this.renderTax(); this.toast(`Dividenden + Zinsen ${y}: ${Fmt.eur(sum)} (Schätzung, bitte prüfen)`);
+      const e=this.usedAllowanceEstimate(String(new Date().getFullYear()));
+      cfg.used=Math.round(e.used*100)/100; this.$('taxUsed').value=cfg.used;
+      this.saveTaxCfg(); this.renderTax(); this.renderUsedBreakdown(e);
+      this.toast(`Genutzter Freibetrag ${e.year}: ${Fmt.eur(cfg.used)} (Schätzung, Aufstellung unten prüfen)`);
     };
     this.$('cashAdj').value=this.cashAdj;
     this.$('cashAdj').onchange=()=>{
@@ -925,6 +950,41 @@ class App {
 
   /* ---------- Freibetrag-Rechner ---------- */
   saveTaxCfg(){ localStorage.setItem('taxCfg',JSON.stringify(this.taxCfg)); }
+
+  /**
+   * Schätzt den genutzten Freibetrag eines Jahres:
+   * (Dividenden + realisierte Gewinne/Verluste nach Teilfreistellung + Zinsen), nicht unter 0 und nicht über dem Freistellungsauftrag.
+   * Beträge werden so verwendet, wie sie in der CSV stehen.
+   */
+  usedAllowanceEstimate(year){
+    const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
+    const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
+    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0};
+    for(const t of this.all){
+      if(t.year!==year) continue;
+      const k=t.symbol||t.name;
+      if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=t.amount*(1-tfOf(k)); }
+      else if(t.kind==='interest') e.int+=t.amount;
+    }
+    for(const s of new Analytics(this.all).realized()){
+      if(s.year!==year) continue;
+      e.sales++; e.gain+=s.gain; e.gainNet+=s.gain*(1-tfOf(s.key,s.assetClass));
+      if(s.incomplete) e.incomplete++;
+    }
+    e.net=e.divNet+e.int+e.gainNet;
+    e.used=Math.min(this.taxCfg.allowance,Math.max(0,e.net));
+    return e;
+  }
+
+  /** Aufstellung der Schätzung, damit jede Zahl mit dem Steuerreport der Bank abgeglichen werden kann */
+  renderUsedBreakdown(e){
+    const row=(l,a,b,bold)=>`<tr${bold?' style="font-weight:700"':''}><td>${l}</td><td class="r">${a==null?'':Fmt.eur(a)}</td><td class="r">${b==null?'':Fmt.eur(b)}</td></tr>`;
+    this.$('usedBreakdown').innerHTML=`<table style="margin-top:12px"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
+      row('Dividenden',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO)`,e.gain,e.gainNet)+
+      row('Steuerpflichtige Erträge gesamt',null,e.net,true)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
+      `<p style="color:var(--muted);font-size:12.5px">Nicht enthalten: Vorabpauschale, Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Gebühren, anrechenbare Quellensteuer.`+
+      (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>';
+  }
 
   renderTax(){
     const cfg=this.taxCfg, calc=new TaxCalculator(cfg.allowance,cfg.used,cfg.church);
