@@ -205,7 +205,7 @@
    Konstanten & Hilfsfunktionen
    ===================================================================== */
 const PALETTE = ['#4f6df5','#16a34a','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16','#f97316','#64748b','#14b8a6','#a855f7'];
-const TYPE_LABELS = {CUSTOMER_INBOUND:'Einzahlung',CUSTOMER_OUTBOUND:'Auszahlung',BUY:'Kauf',SELL:'Verkauf',DIVIDEND:'Dividende',INTEREST_PAYMENT:'Zinsen',CARD_TRANSACTION:'Kartenzahlung'};
+const TYPE_LABELS = {CUSTOMER_INBOUND:'Einzahlung',CUSTOMER_OUTBOUND:'Auszahlung',BUY:'Kauf',SELL:'Verkauf',DIVIDEND:'Dividende',DISTRIBUTION:'Ausschüttung',EARNINGS:'Vorabpauschale',TAX_OPTIMIZATION:'Steuerkorrektur',INTEREST_PAYMENT:'Zinsen',CARD_TRANSACTION:'Kartenzahlung'};
 const MCC_LABELS = {5411:'Supermärkte',5812:'Restaurants',5814:'Fast Food',5541:'Tankstellen',5542:'Tankstellen',4111:'Nahverkehr',4121:'Taxi',5912:'Apotheken',5311:'Kaufhäuser',5999:'Einzelhandel',7011:'Hotels',4511:'Fluglinien',5499:'Lebensmittel',5651:'Bekleidung',4814:'Telekom',5942:'Bücher',5817:'Digitale Güter',5815:'Digitale Medien',7832:'Kino'};
 
 /** Formatierungs-Helfer (deutsches Zahlenformat) */
@@ -318,7 +318,7 @@ class Analytics {
     if(ty.includes('OUTBOUND')) return 'withdrawal';
     if(ty==='BUY') return 'buy';
     if(ty==='SELL') return 'sell';
-    if(ty.includes('DIVIDEND')) return 'dividend';
+    if(ty.includes('DIVIDEND')||ty==='DISTRIBUTION') return 'dividend'; // DISTRIBUTION = Fondsausschüttung
     if(ty.includes('INTEREST')) return 'interest';
     if(ty.includes('CARD')) return 'card';
     return 'other';
@@ -395,7 +395,7 @@ class Analytics {
       if(!k||!sh) continue;
       if(!map.has(k)) map.set(k,[]);
       const q=map.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:Math.abs(t.amount)/sh}); continue; }
+      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh; // Verkauf: älteste Lots zuerst abbauen
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
@@ -417,14 +417,14 @@ class Analytics {
       if(!k||!sh) continue;
       if(!lots.has(k)) lots.set(k,[]);
       const q=lots.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:Math.abs(t.amount)/sh}); continue; }
+      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh, cost=0;
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
         cost+=take*q[0].cost; q[0].shares-=take; rest-=take;
         if(q[0].shares<=1e-9) q.shift();
       }
-      const proceeds=Math.abs(t.amount);
+      const proceeds=Math.abs(t.amount)-Math.abs(t.fee); // Verkaufsgebühr mindert den Erlös
       out.push({key:k,name:t.name||k,date:t.date,year:t.year,proceeds,cost,gain:proceeds-cost,assetClass:t.assetClass,incomplete:rest>1e-6});
     }
     return out;
@@ -579,7 +579,7 @@ class DepotHistory {
         names.set(k,t.name||k); lastPrice.set(k,px);
         if(!lots.has(k)) lots.set(k,[]);
         const q=lots.get(k);
-        if(t.kind==='buy') q.push({shares:sh,cost:px});
+        if(t.kind==='buy') q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh});
         else { let rest=sh; while(rest>1e-9&&q.length){ const take=Math.min(q[0].shares,rest); q[0].shares-=take; rest-=take; if(q[0].shares<=1e-9) q.shift(); } }
       }
       const day=Math.floor(ts/DAY);
@@ -959,9 +959,10 @@ class App {
   usedAllowanceEstimate(year){
     const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
     const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
-    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0};
+    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0};
     for(const t of this.all){
       if(t.year!==year) continue;
+      e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
       const k=t.symbol||t.name;
       if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=t.amount*(1-tfOf(k)); }
       else if(t.kind==='interest') e.int+=t.amount;
@@ -972,7 +973,9 @@ class App {
       if(s.incomplete) e.incomplete++;
     }
     e.net=e.divNet+e.int+e.gainNet;
-    e.used=Math.min(this.taxCfg.allowance,Math.max(0,e.net));
+    // Wurde bereits Steuer abgeführt, war der Freibetrag bei der Bank aufgebraucht
+    e.exhausted=e.taxPaid>0.005;
+    e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,Math.max(0,e.net));
     return e;
   }
 
@@ -981,8 +984,9 @@ class App {
     const row=(l,a,b,bold)=>`<tr${bold?' style="font-weight:700"':''}><td>${l}</td><td class="r">${a==null?'':Fmt.eur(a)}</td><td class="r">${b==null?'':Fmt.eur(b)}</td></tr>`;
     this.$('usedBreakdown').innerHTML=`<table style="margin-top:12px"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
       row('Dividenden',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO)`,e.gain,e.gainNet)+
-      row('Steuerpflichtige Erträge gesamt',null,e.net,true)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
-      `<p style="color:var(--muted);font-size:12.5px">Nicht enthalten: Vorabpauschale, Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Gebühren, anrechenbare Quellensteuer.`+
+      row('Steuerpflichtige Erträge gesamt (eigene Berechnung)',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
+      `<p style="color:var(--muted);font-size:12.5px">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Vorabpauschale (zehrt Freibetrag auf, steht aber nur bei gezahlter Steuer in der CSV), Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Quellensteuer.`+
+      (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
       (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>';
   }
 
