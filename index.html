@@ -634,6 +634,51 @@ class TaxCalculator {
 }
 
 /* =====================================================================
+   Vorabpauschale (§ 18 InvStG): gilt am 2. Januar des Folgejahres als zugeflossen
+   und verbraucht dann den Freibetrag des Folgejahres.
+   ===================================================================== */
+class VorabCalculator {
+  // Basiszins laut BMF-Schreiben (2022: negativ, keine Vorabpauschale)
+  static BASISZINS = {2023:0.0255, 2024:0.0229, 2025:0.0253, 2026:0.032};
+  constructor(tx,priceService){ this.tx=tx; this.prices=priceService; }
+  /**
+   * Vorabpauschale eines Kalenderjahres für eine Position, brutto (vor Teilfreistellung):
+   * min(Basisertrag, Wertsteigerung + Ausschüttungen) - Ausschüttungen, nicht unter 0.
+   * Basisertrag = Kurs am 1.1. x 70 % x Basiszins; Teilmonatsregel für Käufe im Jahr; Verkäufe im Jahr ohne Vorabpauschale.
+   * Kurs am 1.1./31.12.: Wochenverlauf (history.json), sonst letzter eigener Handelskurs. Rückgabe null: nicht berechenbar.
+   */
+  position(key,year){
+    const z=VorabCalculator.BASISZINS[year]; if(z==null) return null;
+    const DAY=86400000, start=Date.UTC(year,0,1), end=Date.UTC(year+1,0,1)-1;
+    const trades=this.tx.filter(t=>(t.kind==='buy'||t.kind==='sell')&&(t.symbol||t.name)===key&&t.shares).sort((a,b)=>a.ts-b.ts);
+    const lots=[]; let last0=null, firstIn=null, last1=null;
+    for(const t of trades){
+      if(t.ts>end) break;
+      const sh=Math.abs(t.shares), px=Math.abs(t.amount)/sh;
+      if(t.ts<start) last0=px; else if(firstIn==null) firstIn=px;
+      last1=px;
+      if(t.kind==='buy'){ lots.push({shares:sh,ts:t.ts}); continue; }
+      let rest=sh; // Verkauf: FIFO
+      while(rest>1e-9&&lots.length){ const take=Math.min(lots[0].shares,rest); lots[0].shares-=take; rest-=take; if(lots[0].shares<=1e-9) lots.shift(); }
+    }
+    const open=lots.filter(l=>l.shares>1e-9);
+    if(!open.length) return {vorab:0,approx:false};
+    const series=this.prices.series(key);
+    const h0=series?DepotHistory.lookup(series,Math.floor(start/DAY)):null, h1=series?DepotHistory.lookup(series,Math.floor(end/DAY)):null;
+    const approx=h0==null||h1==null; // sonst Kurse aus Wochenverlauf
+    const P0=h0??last0??firstIn, P1=h1??last1;
+    if(P0==null||P1==null) return null;
+    const dist=this.tx.filter(t=>t.kind==='dividend'&&(t.symbol||t.name)===key&&t.ts>=start&&t.ts<=end).reduce((a,t)=>a+t.amount,0);
+    let basis=0, growth=0;
+    for(const l of open){
+      const f=(12-(l.ts>=start?new Date(l.ts).getUTCMonth():0))/12; // volle Monate vor dem Kauf mindern anteilig
+      basis+=l.shares*P0*0.7*z*f; growth+=l.shares*Math.max(0,P1-P0)*f;
+    }
+    return {vorab:Math.max(0,Math.min(basis,growth+dist)-dist),approx};
+  }
+}
+
+/* =====================================================================
    App – verbindet Speicher, Auswertung und Oberfläche
    ===================================================================== */
 class App {
@@ -959,7 +1004,7 @@ class App {
   usedAllowanceEstimate(year){
     const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
     const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
-    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0};
+    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0,vorab:0,vorabNet:0,vorabApprox:false,vorabMissing:0,vorabYear:+year-1};
     for(const t of this.all){
       if(t.year!==year) continue;
       e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
@@ -972,7 +1017,17 @@ class App {
       e.sales++; e.gain+=s.gain; e.gainNet+=s.gain*(1-tfOf(s.key,s.assetClass));
       if(s.incomplete) e.incomplete++;
     }
-    e.net=e.divNet+e.int+e.gainNet;
+    // Vorabpauschale des Vorjahres (gilt am 2. Januar dieses Jahres als zugeflossen) für alle Fonds
+    const vc=new VorabCalculator(this.all,this.prices);
+    const keys=new Set(this.all.filter(t=>t.kind==='buy'||t.kind==='sell').map(t=>t.symbol||t.name));
+    for(const k of keys){
+      const tf=tfOf(k);
+      if(!(tf>0||/FUND|ETF/i.test(cls.get(k)||''))) continue; // nur Fonds
+      const r=vc.position(k,e.vorabYear);
+      if(!r){ e.vorabMissing++; continue; }
+      e.vorab+=r.vorab; e.vorabNet+=r.vorab*(1-tf); if(r.approx) e.vorabApprox=true;
+    }
+    e.net=e.divNet+e.int+e.gainNet+e.vorabNet;
     // Wurde bereits Steuer abgeführt, war der Freibetrag bei der Bank aufgebraucht
     e.exhausted=e.taxPaid>0.005;
     e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,Math.max(0,e.net));
@@ -983,9 +1038,10 @@ class App {
   renderUsedBreakdown(e){
     const row=(l,a,b,bold)=>`<tr${bold?' style="font-weight:700"':''}><td>${l}</td><td class="r">${a==null?'':Fmt.eur(a)}</td><td class="r">${b==null?'':Fmt.eur(b)}</td></tr>`;
     this.$('usedBreakdown').innerHTML=`<table style="margin-top:12px"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
-      row('Dividenden',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO)`,e.gain,e.gainNet)+
+      row('Dividenden',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
       row('Steuerpflichtige Erträge gesamt (eigene Berechnung)',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
-      `<p style="color:var(--muted);font-size:12.5px">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Vorabpauschale (zehrt Freibetrag auf, steht aber nur bei gezahlter Steuer in der CSV), Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Quellensteuer.`+
+      `<p style="color:var(--muted);font-size:12.5px">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Quellensteuer.`+
+      (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
       (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
       (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>';
   }
