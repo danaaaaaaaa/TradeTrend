@@ -1004,46 +1004,59 @@ class App {
   usedAllowanceEstimate(year){
     const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
     const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
-    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0,vorab:0,vorabNet:0,vorabApprox:false,vorabMissing:0,vorabYear:+year-1};
+    const isFund=k=>tfOf(k)>0||/FUND|ETF/i.test(cls.get(k)||'');
+    const isCrypto=k=>/CRYPTO/i.test(cls.get(k)||''); // Krypto: Trade Republic führt keine Steuer ab
+    // Aktienverkäufe haben einen eigenen Verlusttopf (Verluste nur mit Aktiengewinnen verrechenbar)
+    const isStock=k=>!isFund(k)&&!/BOND|CRYPTO|DERIV|CFD|PRIVATE/i.test(cls.get(k)||'');
+    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0,vorab:0,vorabNet:0,vorabApprox:false,vorabMissing:0,vorabYear:+year-1,
+             items:[],potStock:0,potGeneral:0};
+    // Einzelposten: pot 'A' = Aktienverkäufe, 'G' = allgemeiner Topf (Dividenden, Zinsen, Fonds, Sonstiges)
+    const add=(kind,date,name,gross,tf,pot)=>{ const net=gross*(1-tf); e.items.push({kind,date,name,gross,tf,net,pot}); if(pot==='A') e.potStock+=net; else e.potGeneral+=net; return net; };
     for(const t of this.all){
       if(t.year!==year) continue;
       e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
       const k=t.symbol||t.name;
-      if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=t.amount*(1-tfOf(k)); }
-      else if(t.kind==='interest') e.int+=t.amount;
+      if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=add('Dividende/Ausschüttung',t.date,t.name||k,t.amount,tfOf(k),'G'); }
+      else if(t.kind==='interest'){ e.int+=t.amount; add('Zinsen',t.date,t.name||'Zinsen',t.amount,0,'G'); }
     }
     for(const s of new Analytics(this.all).realized()){
-      if(s.year!==year) continue;
-      e.sales++; e.gain+=s.gain; e.gainNet+=s.gain*(1-tfOf(s.key,s.assetClass));
+      if(s.year!==year||isCrypto(s.key)) continue;
+      const tf=tfOf(s.key,s.assetClass);
+      e.sales++; e.gain+=s.gain; e.gainNet+=add('Verkauf',s.date,s.name,s.gain,tf,isStock(s.key)?'A':'G');
       if(s.incomplete) e.incomplete++;
     }
     // Vorabpauschale des Vorjahres (gilt am 2. Januar dieses Jahres als zugeflossen) für alle Fonds
     const vc=new VorabCalculator(this.all,this.prices);
     const keys=new Set(this.all.filter(t=>t.kind==='buy'||t.kind==='sell').map(t=>t.symbol||t.name));
     for(const k of keys){
-      const tf=tfOf(k);
-      if(!(tf>0||/FUND|ETF/i.test(cls.get(k)||''))) continue; // nur Fonds
-      const r=vc.position(k,e.vorabYear);
+      if(!isFund(k)) continue;
+      const tf=tfOf(k), r=vc.position(k,e.vorabYear);
       if(!r){ e.vorabMissing++; continue; }
-      e.vorab+=r.vorab; e.vorabNet+=r.vorab*(1-tf); if(r.approx) e.vorabApprox=true;
+      if(r.vorab>0) e.vorabNet+=add('Vorabpauschale '+e.vorabYear,`${e.year}-01-02`,k,r.vorab,tf,'G');
+      e.vorab+=r.vorab; if(r.approx) e.vorabApprox=true;
     }
-    e.net=e.divNet+e.int+e.gainNet+e.vorabNet;
+    // Verlustverrechnung: Aktienverluste nur gegen Aktiengewinne; allgemeine Verluste gegen alles
+    e.net=e.potStock>0?Math.max(0,e.potStock+e.potGeneral):Math.max(0,e.potGeneral);
     // Wurde bereits Steuer abgeführt, war der Freibetrag bei der Bank aufgebraucht
     e.exhausted=e.taxPaid>0.005;
-    e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,Math.max(0,e.net));
+    e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,e.net);
     return e;
   }
 
   /** Aufstellung der Schätzung, damit jede Zahl mit dem Steuerreport der Bank abgeglichen werden kann */
   renderUsedBreakdown(e){
     const row=(l,a,b,bold)=>`<tr${bold?' style="font-weight:700"':''}><td>${l}</td><td class="r">${a==null?'':Fmt.eur(a)}</td><td class="r">${b==null?'':Fmt.eur(b)}</td></tr>`;
+    const items=[...e.items].sort((x,y)=>x.date.localeCompare(y.date)).map(i=>
+      `<tr><td>${Fmt.date(i.date)}</td><td>${Fmt.esc(i.kind)}</td><td>${Fmt.esc(i.name)}</td><td>${i.pot==='A'?'Aktien':'allgemein'}</td><td class="r">${Fmt.eur(i.gross)}</td><td class="r">${Fmt.num(i.tf*100,0)} %</td><td class="r">${Fmt.eur(i.net)}</td></tr>`).join('');
     this.$('usedBreakdown').innerHTML=`<table style="margin-top:12px"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
-      row('Dividenden',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
-      row('Steuerpflichtige Erträge gesamt (eigene Berechnung)',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
-      `<p style="color:var(--muted);font-size:12.5px">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustverrechnung zwischen Aktien- und übrigem Topf, Verlustvorträge, Quellensteuer.`+
+      row('Dividenden und Ausschüttungen',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO, ohne Krypto)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
+      row('Saldo Verlusttopf Aktien',null,e.potStock)+row('Saldo allgemeiner Topf',null,e.potGeneral)+
+      row('Steuerpflichtige Erträge nach Verlustverrechnung',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
+      `<p style="color:var(--muted);font-size:12.5px">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustvorträge, Quellensteuer.`+
       (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
       (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
-      (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>';
+      (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>'+
+      `<details><summary style="cursor:pointer;color:var(--accent)">Einzelposten anzeigen (${e.items.length}) – zum Abgleich mit dem Steuerreport</summary><div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Name</th><th>Topf</th><th class="r">Betrag</th><th class="r">Teilfreist.</th><th class="r">steuerpflichtig</th></tr></thead><tbody>${items}</tbody></table></div></details>`;
   }
 
   renderTax(){
