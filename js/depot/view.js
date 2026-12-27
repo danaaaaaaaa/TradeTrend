@@ -5,7 +5,8 @@ import { Charts } from './charts.js';
 import { DataTable } from './table.js';
 import { DepotHistory } from './history.js';
 import { TaxCalculator, VorabCalculator } from './tax.js';
-import { Categorizer } from './categorize.js';
+import { Categorizer, PurposeAnalyzer } from './categorize.js';
+import { BalanceCheck } from './balance.js';
 import { AccountProfile } from './profile.js';
 import { Recurring } from './recurring.js';
 import { accountSummary } from './summary.js';
@@ -38,15 +39,20 @@ export class AccountView {
   persist(){ if(!this.readonly) return this.ctx.save(this.account); }
 
   buildTables(){
+    // Positionen: Marktwert und Gewinn/Verlust beziehen sich immer auf den gesamten Bestand (unabhängig vom Zeitraum-Filter)
+    const gv=v=>`<span class="${Fmt.cls(v)}">${Fmt.eur(v)}</span>`;
     this.posTable=new DataTable(this.$('posTable'),[
       {label:'Name',val:p=>p.name.toLowerCase(),html:p=>`${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small>`},
       {label:'Status',val:p=>p.open?1:0,html:p=>`<span class="badge">${p.open?'offen':'geschlossen'}</span>`},
-      {label:'Stück',right:1,val:p=>p.shares,html:p=>Fmt.num(p.shares)},
-      {label:'Ø Kaufkurs',right:1,val:p=>p.avgBuy,html:p=>Fmt.eur(p.avgBuy)},
-      {label:'Gekauft',right:1,val:p=>p.buyAmt,html:p=>Fmt.eur(p.buyAmt)},
-      {label:'Verkauft',right:1,val:p=>p.sellAmt,html:p=>Fmt.eur(p.sellAmt)},
-      {label:'Netto investiert',right:1,val:p=>p.netInvested,html:p=>Fmt.eur(p.netInvested)},
-      {label:'Dividenden',right:1,val:p=>p.dividends,html:p=>`<span class="${Fmt.cls(p.dividends)}">${Fmt.eur(p.dividends)}</span>`}
+      {label:'Stück',right:1,val:p=>p.shares,html:p=>Fmt.num(p.shares),sum:p=>0,sumHtml:()=>''},
+      {label:'Ø Einstand',right:1,val:p=>p.avgBuy,html:p=>Fmt.eur(p.avgBuy)},
+      {label:'Aktueller Kurs',right:1,val:p=>p.price||0,html:p=>this.priceCell(p)},
+      {label:'Einstand (offen)',right:1,val:p=>p.cost||0,html:p=>p.open?Fmt.eur(p.cost):'',sum:p=>p.cost||0,sumHtml:v=>Fmt.eur(v)},
+      {label:'Marktwert',right:1,val:p=>p.value||0,html:p=>p.open?Fmt.eur(p.value):'',sum:p=>p.value||0,sumHtml:v=>Fmt.eur(v)},
+      {label:'Unrealisiert',right:1,val:p=>p.gain||0,html:p=>p.open?`${gv(p.gain)}<br><small class="${Fmt.cls(p.gain)}">${Fmt.num(p.pct,2)} %</small>`:'',sum:p=>p.open?p.gain:0},
+      {label:'Realisiert',right:1,val:p=>p.realized||0,html:p=>p.realized?gv(p.realized):'',sum:p=>p.realized||0},
+      {label:'Dividenden',right:1,val:p=>p.dividends,html:p=>`<span class="${Fmt.cls(p.dividends)}">${Fmt.eur(p.dividends)}</span>`,sum:p=>p.dividends},
+      {label:'Ergebnis gesamt',right:1,val:p=>p.total||0,html:p=>gv(p.total||0),sum:p=>p.total||0}
     ],{sortIndex:6,searchFn:p=>(p.name+' '+p.symbol).toLowerCase()});
     this.txTable=new DataTable(this.$('txTable'),[
       {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
@@ -54,9 +60,9 @@ export class AccountView {
       {label:'Name',val:t=>(t.name||t.counterparty).toLowerCase(),html:t=>Fmt.esc(t.name||t.counterparty)},
       {label:'Stück',right:1,val:t=>t.shares,html:t=>t.shares?Fmt.num(t.shares):''},
       {label:'Kurs',right:1,val:t=>t.price,html:t=>t.price?Fmt.eur(t.price):''},
-      {label:'Betrag',right:1,val:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
-      {label:'Gebühr',right:1,val:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
-      {label:'Steuer',right:1,val:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
+      {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Gebühr',right:1,val:t=>t.fee,sum:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
+      {label:'Steuer',right:1,val:t=>t.tax,sum:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
       {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
     ],{sortIndex:0,pageSize:30,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
   }
@@ -78,7 +84,38 @@ export class AccountView {
     // Kategorie eines Empfängers/Absenders ändern
     this.$('payeeTable').addEventListener('change',e=>{
       const k=e.target.dataset.payee; if(k==null||this.readonly) return;
-      (this.account.cfg.catMap||={})[k]=e.target.value; this.persist(); this.renderBank();
+      (this.account.cfg.catMap||={})[k]=e.target.value; this.persist(); this.refresh();
+    });
+    // Empfänger anklicken: Einzelbuchungen anzeigen (auch aus der Liste der wiederkehrenden Zahlungen)
+    this.host.addEventListener('click',e=>{
+      const d=e.target.closest('[data-drill]'); if(!d) return;
+      if(d.dataset.from==='rec') this.showTab('bank');
+      this.showPayee(d.dataset.drill);
+    });
+    this.$('payeeDetail').addEventListener('click',e=>{ if(e.target.closest('[data-close]')){ this.drill=null; this.$('payeeDetail').hidden=true; } });
+    // Verwendungszweck-Begriff einer Kategorie zuordnen
+    this.$('purposeTable').addEventListener('change',e=>{
+      const k=e.target.dataset.term; if(k==null||this.readonly) return;
+      (this.account.cfg.purposeMap||={})[k]=e.target.value; this.persist(); this.refresh();
+    });
+    // Mehrfachauswahl: Kategorie für mehrere Empfänger auf einmal; eigene Kategorien
+    this.$('btnBulk').onclick=()=>{
+      if(this.readonly) return;
+      const c=this.$('bulkCat').value, map=(this.account.cfg.catMap||={});
+      const sel=[...this.$('payeeTable').querySelectorAll('input[data-pick]:checked')];
+      if(!sel.length) return toast('Bitte zuerst Empfänger/Absender ankreuzen');
+      sel.forEach(i=>{ map[i.dataset.pick]=c; }); this.persist(); this.refresh();
+      toast(`${sel.length} Empfänger/Absender: Kategorie „${c}“ zugewiesen`);
+    };
+    this.$('btnNewCat').onclick=()=>{
+      if(this.readonly) return;
+      const v=this.$('newCat').value.trim().slice(0,30); if(!v) return;
+      const list=(this.account.cfg.customCats||=[]);
+      if(!this.cats().includes(v)) list.push(v);
+      this.$('newCat').value=''; this.persist(); this.renderBank();
+    };
+    this.$('payeeTable').addEventListener('change',e=>{
+      if(e.target.id==='pickAll') this.$('payeeTable').querySelectorAll('input[data-pick]').forEach(i=>{ i.checked=e.target.checked; });
     });
     if(this.readonly){
       // Gesamtansicht: nur lesen – Import, Rechner und Datenverwaltung gehören zu den einzelnen Konten
@@ -122,6 +159,12 @@ export class AccountView {
     };
     this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.renderNow(); this.renderHistory(); toast('Kurse neu geladen'); };
     this.$('btnIsins').onclick=()=>this.exportIsins();
+    this.$('posTable').addEventListener('change',e=>{
+      const k=e.target.dataset.px; if(k==null) return;
+      const v=parseFloat(e.target.value.replace(',','.'));
+      if(isNaN(v)||v<=0) delete cfg.px[k]; else cfg.px[k]=v;
+      this.persist(); this.render();
+    });
     this.$('taxTable').addEventListener('change',e=>{
       const el=e.target, k=el.dataset.k; if(!k) return;
       if(el.classList.contains('tf')) cfg.tf[k]=parseFloat(el.value);
@@ -196,6 +239,9 @@ export class AccountView {
         persist:()=>this.persist()
       });
       await this.persist(); this.reload();
+      this.renderBalanceCheck();
+      const bi=BalanceCheck.analyze(this.account.log,{date:Fmt.date,eur:Fmt.eur}).issues.filter(i=>i.level==='error');
+      if(bi.length) toast(`Kontostandprüfung: ${bi.length} Abweichung(en) – Details im Reiter Konto`);
       toast(`PDF-Import: ${res.docs} Dokument(e), ${res.added} neue Buchungen, ${res.skipped} bereits vorhanden, ${res.failed} nicht auswertbar`);
     }catch(e){ toast('PDF-Import fehlgeschlagen: '+e.message); }
     finally{ this.busy=false; this.ctx.setBusy(false); }
@@ -230,6 +276,49 @@ export class AccountView {
     return this.all.filter(t=>t.year===p);
   }
 
+  /** Alle Kategorien (Standard + eigene) */
+  cats(){ return [...Categorizer.CATEGORIES,...(this.account.cfg.customCats||[]).filter(c=>!Categorizer.CATEGORIES.includes(c))]; }
+
+  /** Automatisch aus den Verwendungszwecken gelernte Zuordnungen (Begriff -> Kategorie) */
+  computeExtra(){
+    const cfg=this.account.cfg, bank=this.all.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
+    this.purpose=PurposeAnalyzer.learn(bank,cfg.catMap||{},cfg.purposeMap||{});
+    this.extra={purposeMap:cfg.purposeMap||{},learned:this.purpose.map};
+  }
+
+  /** Nach Änderung von Kategorien: Erkennung neu berechnen und alles aktualisieren */
+  refresh(){ this.computeExtra(); this.rec=Recurring.detect(this.all,this.account.cfg.catMap||{},this.extra); this.render(); }
+
+  /** Einzelbuchungen eines Empfängers/Absenders (mit Summenzeile) */
+  showPayee(name){
+    this.drill=name;
+    const box=this.$('payeeDetail'); box.hidden=false;
+    box.innerHTML=`<div class="row between"><h3 class="m0">Buchungen: ${Fmt.esc(name)}</h3><button data-close>Schließen</button></div><div class="mt" id="payeeDetailTbl"></div>`;
+    const catMap=this.account.cfg.catMap||{}, dir=this.$('bankDir').value;
+    const rows=this.all.filter(t=>(t.kind==='bankIn'||t.kind==='bankOut')&&Categorizer.payeeOf(t)===name);
+    const tbl=new DataTable(box.querySelector('#payeeDetailTbl'),[
+      {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
+      {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Kategorie',val:t=>Categorizer.categoryOf(t,catMap,this.extra),html:t=>Fmt.esc(Categorizer.categoryOf(t,catMap,this.extra))},
+      {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
+    ],{sortIndex:0,sortDir:-1,pageSize:20,searchFn:t=>[t.description,t.date,t.amount].join(' ').toLowerCase()});
+    tbl.setData(rows.filter(t=>dir==='all'||(dir==='in'?t.amount>0:t.amount<0)));
+    box.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
+
+  /** Kontostandprüfung der Kontoauszüge: Abweichungen und der Zeitraum fehlender Buchungen */
+  renderBalanceCheck(){
+    const box=this.$('balanceCheck'), r=BalanceCheck.analyze(this.account.log,{date:Fmt.date,eur:Fmt.eur});
+    if(!r.statements.length){ box.hidden=true; return; }
+    box.hidden=false;
+    const issues=r.issues.filter(i=>i.level==='error'), infos=r.issues.filter(i=>i.level!=='error');
+    const head=issues.length?`<span class="badge bad">${issues.length} Abweichung(en)</span>`:'<span class="badge ok">Kontostände stimmen</span>';
+    box.innerHTML=`<div class="row between"><h3 class="m0">Kontostandprüfung der Kontoauszüge</h3>${head}</div>`+
+      (issues.length?`<div class="warnbox mt"><b>Möglicherweise fehlen einzelne Buchungen.</b> Bitte im genannten Zeitraum nachsehen und die fehlenden Auszüge bzw. Seiten ergänzen.<ul class="issues">${issues.map(i=>`<li>${Fmt.esc(i.text)}</li>`).join('')}</ul></div>`:
+      `<p class="note">Der berechnete Kontostand (Anfangssaldo + Buchungen) stimmt bei allen ${r.statements.length} Auszügen mit dem ausgewiesenen Schlusssaldo überein.</p>`)+
+      (infos.length?`<ul class="issues mt">${infos.map(i=>`<li>${Fmt.esc(i.text)}</li>`).join('')}</ul>`:'');
+  }
+
   /** Reiter anzeigen */
   showTab(name){
     this.host.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x.dataset.tab===name));
@@ -240,7 +329,8 @@ export class AccountView {
   /** Nur Reiter zeigen, die zu den Daten passen (Girokonto: kein Depot usw.); ist der aktive Reiter weg, wird der erste sichtbare geöffnet */
   applyTabs(){
     this.profile=new AccountProfile(this.all);
-    this.rec=Recurring.detect(this.all,this.account.cfg.catMap||{});
+    this.computeExtra();
+    this.rec=Recurring.detect(this.all,this.account.cfg.catMap||{},this.extra);
     const vis=this.profile.tabs(this.rec.series.length);
     if(this.readonly){ vis.tax=false; vis.data=false; }
     this.vis=vis;
@@ -313,10 +403,15 @@ export class AccountView {
   renderDepot(){
     const s=this.an.summary(), pos=this.an.positions(), L=this.an.months().map(Fmt.month);
     const open=pos.filter(p=>p.open);
+    const pr=this.positionRows(), tot=pr.totals;
     this.$('kpiDepot').innerHTML=
+      this.kpi('Marktwert (offen)',Fmt.eur(tot.value),`Einstand ${Fmt.eur(tot.cost)}`)+
+      this.kpi('Unrealisiert',Fmt.eur(tot.unrealized),tot.cost?`${Fmt.num(tot.unrealized/tot.cost*100,2)} % auf den Einstand`:'',Fmt.cls(tot.unrealized))+
+      this.kpi('Realisiert (FIFO)',Fmt.eur(tot.realized),'abzüglich Gebühren, vor Steuern',Fmt.cls(tot.realized))+
+      this.kpi('Dividenden/Ausschüttungen',Fmt.eur(tot.dividends),'','pos')+
+      this.kpi('Ergebnis gesamt',Fmt.eur(tot.total),'unrealisiert + realisiert + Erträge',Fmt.cls(tot.total))+
       this.kpi('Offene Positionen',open.length,`${pos.length} insgesamt`)+this.kpi('Käufe',Fmt.eur(s.buy))+
-      this.kpi('Verkäufe',Fmt.eur(s.sell))+this.kpi('Netto investiert',Fmt.eur(s.netInvested))+
-      this.kpi('Dividenden',Fmt.eur(s.dividend),'','pos');
+      this.kpi('Verkäufe',Fmt.eur(s.sell))+this.kpi('Netto investiert',Fmt.eur(s.netInvested));
     const top=[...pos].filter(p=>p.netInvested>0).sort((a,b)=>b.netInvested-a.netInvested).slice(0,10);
     this.charts.draw('cTop','bar',{labels:top.map(p=>p.name.slice(0,26)),datasets:[{label:'Netto investiert',data:top.map(p=>p.netInvested),backgroundColor:PALETTE[0]}]},{horizontal:1});
     this.charts.draw('cBuySell','bar',{labels:L,datasets:[
@@ -324,8 +419,46 @@ export class AccountView {
       {label:'Verkäufe',data:this.an.kindSeries('sell'),backgroundColor:PALETTE[2]}]},{legend:1});
     const ac=this.an.groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
     this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
-    this.posTable.setData(pos);
+    this.renderPositions();
     this.renderHistory();
+  }
+
+  /** Positionen über den gesamten Bestand inkl. Kurs, Marktwert, unrealisiertem und realisiertem Ergebnis */
+  positionRows(){
+    const an=new Analytics(this.all), pos=an.positions(), sm=accountSummary(this.all,this.prices,this.account.cfg);
+    const byKey=new Map(sm.rows.map(r=>[r.key,r])), real=new Map();
+    for(const x of an.realized()) real.set(x.key,(real.get(x.key)||0)+x.gain);
+    const rows=pos.map(p=>{
+      const k=p.symbol||p.name, r=byKey.get(k)||{}, realized=real.get(k)||0;
+      const unreal=p.open?(r.gain||0):0;
+      return {...p,key:k,price:r.price,source:r.source,cost:r.cost||0,value:r.value||0,gain:r.gain||0,pct:r.pct||0,realized,total:unreal+realized+p.dividends};
+    });
+    const sum=f=>rows.reduce((s,x)=>s+f(x),0);
+    return {rows,missing:rows.filter(x=>x.open&&x.source==='letzter Handelskurs'),
+      totals:{value:sum(x=>x.open?x.value:0),cost:sum(x=>x.open?x.cost:0),unrealized:sum(x=>x.open?x.gain:0),realized:sum(x=>x.realized),dividends:sum(x=>x.dividends),total:sum(x=>x.total)}};
+  }
+
+  /** Kurs mit Quelle; ohne aktuellen Kurs Eingabefeld für einen manuellen Kurs */
+  priceCell(p){
+    if(!p.open) return '';
+    const bad=p.source==='letzter Handelskurs';
+    const input=this.readonly?'':`<input class="px" data-px="${Fmt.esc(p.key)}" value="${p.source==='manuell'?Fmt.esc(String(p.price).replace('.',',')):''}" placeholder="Kurs eintragen" inputmode="decimal">`;
+    return `${Fmt.eur(p.price)}<br><small class="${bad?'warn':'muted'}">${Fmt.esc(p.source)}</small>${bad||p.source==='manuell'?'<br>'+input:''}`;
+  }
+
+  /** Positionstabelle und Hinweis, wenn Kurse fehlen (dann ist das Ergebnis nur ein Notbehelf) */
+  renderPositions(){
+    const pr=this.positionRows();
+    this.posTable.setData(pr.rows);
+    const w=this.$('priceWarn');
+    if(pr.missing.length){
+      w.hidden=false;
+      w.innerHTML=`<b>Für ${pr.missing.length} offene Position(en) fehlt ein aktueller Kurs.</b> Gewinn und Verlust werden dort nur mit dem letzten eigenen Handelskurs berechnet und sind deshalb nicht aussagekräftig. `+
+        `Trage unten einen Kurs von Hand ein oder lade die ISIN-Liste und füge sie in <code>data/isins.txt</code> im Repository ein – dann holt die tägliche Aktualisierung die Kurse automatisch. `+
+        (this.readonly?'':'<button id="btnIsins2">ISIN-Liste laden</button>')+
+        `<div class="note">Betroffen: ${Fmt.esc(pr.missing.map(x=>x.name).slice(0,6).join(', '))}${pr.missing.length>6?' …':''}</div>`;
+      const b=w.querySelector('#btnIsins2'); if(b) b.onclick=()=>this.exportIsins();
+    } else w.hidden=true;
   }
 
   /** Grenzen des gewählten Zeitraums als Zeitstempel [von, bis] */
@@ -520,10 +653,11 @@ export class AccountView {
 
   /* ---------- Konto (Kontoauszüge): Empfänger/Absender und Kategorien ---------- */
   renderBank(){
+    this.renderBalanceCheck();
     const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
     const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats'];
-    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('payeeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
-    const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap), payee=t=>Categorizer.payeeOf(t);
+    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
+    const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap,this.extra), payee=t=>Categorizer.payeeOf(t);
     // Umbuchungen zwischen eigenen Konten/Sparfächern verfälschen Einnahmen und Ausgaben -> getrennt behandeln
     const ext=bank.filter(t=>cat(t)!==Categorizer.INTERNAL), internal=bank.length-ext.length;
     const an=new Analytics(ext), s=an.summary(), L=an.months().map(Fmt.month);
@@ -544,9 +678,15 @@ export class AccountView {
     const dir=this.$('bankDir').value;
     for(const t of bank){ if(dir==='in'&&t.amount<=0||dir==='out'&&t.amount>=0) continue; const k=payee(t), e=by.get(k)||{n:0,sum:0,cat:cat(t)}; e.n++; e.sum+=t.amount; by.set(k,e); }
     const rows=[...by].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum)).slice(0,300);
-    const opts=c=>Categorizer.CATEGORIES.map(x=>`<option${x===c?' selected':''}>${Fmt.esc(x)}</option>`).join('');
-    this.$('payeeTable').innerHTML='<table><thead><tr><th>Empfänger / Absender</th><th>Kategorie</th><th class="r">Buchungen</th><th class="r">Summe</th></tr></thead><tbody>'+
-      rows.map(([k,e])=>`<tr><td>${Fmt.esc(k)}</td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(e.cat)}</select></td><td class="r">${e.n}</td><td class="r ${Fmt.cls(e.sum)}">${Fmt.eur(e.sum)}</td></tr>`).join('')+'</tbody></table>';
+    const opts=c=>this.cats().map(x=>`<option${x===c?' selected':''}>${Fmt.esc(x)}</option>`).join('');
+    this.$('bulkCat').innerHTML=opts(''); this.$('bulkBar').hidden=this.readonly;
+    const tot=rows.reduce((a,[,e])=>({n:a.n+e.n,sum:a.sum+e.sum}),{n:0,sum:0});
+    this.$('payeeTable').innerHTML='<table><thead><tr>'+(this.readonly?'':'<th><input type="checkbox" id="pickAll" title="Alle"></th>')+'<th>Empfänger / Absender</th><th>Kategorie</th><th class="r">Buchungen</th><th class="r">Summe</th></tr></thead><tbody>'+
+      rows.map(([k,e])=>`<tr>${this.readonly?'':`<td><input type="checkbox" data-pick="${Fmt.esc(k)}"></td>`}<td><button class="link" data-drill="${Fmt.esc(k)}">${Fmt.esc(k)}</button></td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(e.cat)}</select></td><td class="r">${e.n}</td><td class="r ${Fmt.cls(e.sum)}">${Fmt.eur(e.sum)}</td></tr>`).join('')+`</tbody><tfoot><tr class="sum">${this.readonly?'':'<td></td>'}<td><b>Summe (${rows.length} Empfänger/Absender)</b></td><td></td><td class="r"><b>${tot.n}</b></td><td class="r"><b class="${Fmt.cls(tot.sum)}">${Fmt.eur(tot.sum)}</b></td></tr></tfoot></table>`;
+    if(this.drill) this.showPayee(this.drill);
+    // Verwendungszwecke
+    const pt=this.purpose?.terms||[];
+    this.$('purposeTable').innerHTML=pt.length?'<table><thead><tr><th>Begriff</th><th class="r">Buchungen</th><th class="r">Summe</th><th>Kategorie</th></tr></thead><tbody>'+pt.map(x=>`<tr><td>${Fmt.esc(x.term)}</td><td class="r">${x.count}</td><td class="r ${Fmt.cls(x.sum)}">${Fmt.eur(x.sum)}</td><td><select data-term="${Fmt.esc(x.term)}"${this.readonly?' disabled':''}>${opts(x.category)}</select></td></tr>`).join('')+'</tbody></table>':'<span class="muted">Noch keine wiederkehrenden Begriffe erkannt.</span>';
   }
 
   /* ---------- Wiederkehrende Zahlungen: Verträge, Abos, Gehalt, Ausfälle ---------- */
@@ -562,7 +702,7 @@ export class AccountView {
       this.kpi('Auffälligkeiten',String(issues.length),issues.length?'siehe Liste unten':'alles regelmäßig',issues.length?'neg':'');
     const st=r=>`<span class="badge ${r.status==='aktiv'?'ok':'bad'}">${Fmt.esc(r.status)}</span>`;
     this.$('recTable').innerHTML=list.length?'<table><thead><tr><th>Name</th><th>Kategorie</th><th>Art</th><th>Rhythmus</th><th class="r">Betrag</th><th class="r">Pro Monat</th><th>Zuletzt</th><th>Nächste erwartet</th><th>Status</th></tr></thead><tbody>'+
-      list.map(r=>`<tr><td>${Fmt.esc(r.payee)}</td><td>${Fmt.esc(r.category)}</td><td>${r.dir==='in'?'Eingang':'Ausgang'}</td><td>${Fmt.esc(r.interval)}</td><td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(r.amount)}</td><td class="r">${Fmt.eur(r.monthly)}</td><td>${Fmt.date(r.last)}</td><td>${r.status==='aktiv'?Fmt.date(r.next):'–'}</td><td>${st(r)}</td></tr>`).join('')+'</tbody></table>'
+      list.map(r=>`<tr><td><button class="link" data-drill="${Fmt.esc(r.payee)}" data-from="rec">${Fmt.esc(r.payee)}</button></td><td>${Fmt.esc(r.category)}</td><td>${r.dir==='in'?'Eingang':'Ausgang'}</td><td>${Fmt.esc(r.interval)}</td><td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(r.amount)}</td><td class="r">${Fmt.eur(r.monthly)}</td><td>${Fmt.date(r.last)}</td><td>${r.status==='aktiv'?Fmt.date(r.next):'–'}</td><td>${st(r)}</td></tr>`).join('')+'</tbody></table>'
       :'<span class="muted">Keine wiederkehrenden Zahlungen in dieser Richtung erkannt.</span>';
     const mn=m=>Fmt.month(m);
     this.$('recIssues').innerHTML=issues.length?'<ul class="issues">'+issues.map(r=>{

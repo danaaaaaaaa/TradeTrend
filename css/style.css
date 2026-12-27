@@ -135,4 +135,10 @@ body:has(.lock){background:radial-gradient(900px 500px at 20% -10%,var(--accent-
 /* Wiederkehrende Zahlungen */
 .badge.ok{background:color-mix(in srgb,var(--pos) 14%,transparent);color:var(--pos)}
 .badge.bad{background:color-mix(in srgb,var(--neg) 14%,transparent);color:var(--neg)}
-.issues{margin:0;padding-left:18px;line-height:1.8}
+.bulk{gap:8px;flex-wrap:wrap;margin:10px 0}.bulk input[type=text]{width:160px}button.link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-align:left}button.link:hover{text-decoration:underline}.issues{margin:0;padding-left:18px;line-height:1.8}
+
+/* Summenzeile */
+tfoot td{border-top:2px solid var(--line);border-bottom:none;background:var(--accent-soft)}
+tr.sum td{font-size:13.5px}
+.warnbox{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 8%,var(--card));line-height:1.7}
+input.px{width:110px}

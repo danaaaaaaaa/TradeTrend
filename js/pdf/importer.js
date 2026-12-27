@@ -51,7 +51,7 @@ export class PdfImporter {
     const id=crypto.randomUUID();
     const items=doc.tx.map(t=>Transaction.build({...t,src:id})).filter(Boolean);
     const warnings=[...doc.warnings]; if(usedOcr) warnings.push('per OCR gelesen');
-    const entry=opts.add(items,{id,when:new Date().toLocaleString('de-DE'),name:f.name,kind:'pdf',type:doc.label,hash,warnings});
+    const entry=opts.add(items,{id,when:new Date().toLocaleString('de-DE'),name:f.name,kind:'pdf',type:doc.label,hash,warnings,check:doc.check||null});
     seen.add(hash); res.docs++; res.added+=entry.added; res.skipped+=entry.skipped;
     if(doc.warnings.length) ui.problem(f.name,doc.warnings.join(' · '),true);
   }

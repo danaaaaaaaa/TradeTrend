@@ -146,12 +146,26 @@ function parseStatement(lines,text){
   const bal=re=>{ const m=new RegExp(`${re}\\D{0,30}?(-?\\s?${NUM})\\s*([SH+-])?`,'i').exec(text); if(!m) return null; const v=num(m[1].replace(/\\s/g,'')); return m[2]==='S'?-Math.abs(v):v; };
   const open=bal('(?:Alter Kontostand|Anfangssaldo|Saldo alt|Kontostand alt)'), close=bal('(?:Neuer Kontostand|Endsaldo|Saldo neu|Kontostand neu)');
   const sum=rows.reduce((s,r)=>s+(r.neg?-r.amt:r.amt),0);
-  if(open!=null&&close!=null&&Math.abs(open+sum-close)>0.011) warnings.push(`Summenprüfung: Anfangssaldo ${open.toFixed(2)} + Buchungen ${sum.toFixed(2)} ≠ Endsaldo ${close.toFixed(2)}`);
+  const rowDates=rows.map(r=>r.date).sort();
   const tx=rows.map(r=>({key:['pdf-b',iban,r.date,(r.neg?-r.amt:r.amt).toFixed(2),fnv(r.text)].join('|'),date:r.date,type:r.neg?'BANK_OUT':'BANK_IN',
     name:r.text.slice(0,70),counterparty:r.text.slice(0,70),amount:r.neg?-r.amt:r.amt,description:r.text.slice(0,200)}));
-  return {type:'statement',label:'Kontoauszug',tx,warnings};
+  const check=open!=null&&close!=null?balanceCheck(iban,open,close,tx,rowDates[0],rowDates[rowDates.length-1],warnings):null;
+  return {type:'statement',label:'Kontoauszug',tx,warnings,check};
 }
 
+
+/**
+ * Kontostandprüfung eines Auszugs: Anfangssaldo + Summe der Buchungen muss dem Endsaldo entsprechen.
+ * Bei Abweichung wird eine Warnung mit dem betroffenen Zeitraum ergänzt (dort fehlen vermutlich Buchungen).
+ */
+function balanceCheck(iban,open,close,tx,from,to,warnings){
+  const sum=Math.round(tx.reduce((s,t)=>s+t.amount,0)*100)/100;
+  const diff=Math.round((open+sum-close)*100)/100;      // berechnet minus ausgewiesen
+  if(Math.abs(diff)>0.009&&!warnings.some(w=>w.startsWith('Summenprüfung')))
+    warnings.push(`Summenprüfung: Anfangssaldo ${open.toFixed(2)} + Buchungen ${sum.toFixed(2)} ≠ Endsaldo ${close.toFixed(2)}`);
+  if(Math.abs(diff)>0.009) warnings.push(`Kontostand weicht um ${Math.abs(diff).toFixed(2)} € ab: Im Zeitraum ${from} bis ${to} fehlen vermutlich Buchungen (netto ${(-diff).toFixed(2)} €).`);
+  return {iban,open,close,sum,diff,from,to,count:tx.length};
+}
 
 /* ---------- Kontoauszug mit mehrzeiligen Buchungen (z. B. C24): "Buchung Valuta Transaktionsinformation Betrag" ---------- */
 /** Behebt OCR-Fehler beim Vorzeichen: Welche Buchungen ohne Vorzeichen müssen Gutschriften sein, damit die Summe stimmt? */
@@ -187,6 +201,7 @@ function parseStatementMulti(lines,text){
   // Vorzeichen ohne +/-: Standard Ausgang (Karte, Lastschrift …), Gutschriftsworte Eingang
   for(const r of rows) if(!r.sure) r.neg=!/Gutschrift|Gehalt|Eingang|Lohn|Erstattung/i.test(r.art);
   const unsure=rows.filter(r=>!r.sure).length;
+  let sumOk=null;
   if(open!=null&&close!=null){
     const sol=solveUnsure(rows,close-open);
     if(sol.ok) sol.flip.forEach(i=>{ rows[i].neg=!rows[i].neg; if(sol.flip.length) warnings.push(`Vorzeichen einer Buchung per Summenprüfung korrigiert (${rows[i].dm.join('.')}.)`); });
@@ -202,7 +217,10 @@ function parseStatementMulti(lines,text){
       date,type:r.neg?'BANK_OUT':'BANK_IN',name:(cp||r.art).slice(0,70),counterparty:(cp||r.art).slice(0,70),
       amount:sgn*r.cents/100,description:(r.art+(purpose?' · '+purpose:'')).slice(0,250)};
   });
-  return {type:'statement',label:'Kontoauszug',tx,warnings};
+  const iso=d=>d?d.slice(6)+'-'+d.slice(3,5)+'-'+d.slice(0,2):null;
+  const dates=tx.map(t=>t.date).sort();
+  const check=open!=null&&close!=null?balanceCheck(iban,open/100,close/100,tx,per?iso(per[1]):dates[0],per?iso(per[2]):dates[dates.length-1],warnings):null;
+  return {type:'statement',label:'Kontoauszug',tx,warnings,check};
 }
 
 /** Erkennt die Dokumentart und liefert die Buchungen; null = nicht erkannt */

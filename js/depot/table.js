@@ -1,4 +1,9 @@
-/** Tabelle mit Sortierung, Suche und Seitenwechsel */
+import { Fmt } from '../util.js';
+
+/**
+ * Tabelle mit Sortierung, Suche und Seitenwechsel.
+ * Spalten mit sum:row=>Zahl erhalten in einer Summenzeile die Summe über ALLE gefilterten Zeilen (nicht nur die sichtbare Seite).
+ */
 export class DataTable {
   constructor(root,cols,opts={}){
     this.root=root; this.cols=cols; this.pageSize=opts.pageSize||25;
@@ -6,7 +11,7 @@ export class DataTable {
     this.searchFn=opts.searchFn||(r=>JSON.stringify(r).toLowerCase());
     this.rows=[]; this.page=0; this.q='';
     root.innerHTML=`<div class="tbl-tools"><input type="search" placeholder="Suchen…"><span class="count"></span></div>
-      <div class="tbl-wrap"><table><thead></thead><tbody></tbody></table></div><div class="pager"></div>`;
+      <div class="tbl-wrap"><table><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="pager"></div>`;
     root.querySelector('input').addEventListener('input',e=>{ this.q=e.target.value.toLowerCase(); this.page=0; this.render(); });
     root.querySelector('thead').addEventListener('click',e=>{
       const th=e.target.closest('th'); if(!th) return;
@@ -33,6 +38,13 @@ export class DataTable {
     this.root.querySelector('tbody').innerHTML=slice.map(row=>'<tr>'+this.cols.map(c=>
       `<td class="${c.right?'r':''}">${c.html(row)}</td>`).join('')+'</tr>').join('')
       || `<tr><td colspan="${this.cols.length}" class="muted">Keine Einträge</td></tr>`;
+    // Summenzeile über alle gefilterten Zeilen
+    const hasSum=this.cols.some(c=>c.sum)&&r.length>0;
+    this.root.querySelector('tfoot').innerHTML=hasSum?'<tr class="sum">'+this.cols.map((c,i)=>{
+      if(c.sum){ const v=r.reduce((s,x)=>s+(c.sum(x)||0),0); return `<td class="r"><b>${c.sumHtml?c.sumHtml(v):`<span class="${Fmt.cls(v)}">${Fmt.eur(v)}</span>`}</b></td>`; }
+      return i===0?`<td><b>Summe (${r.length} Zeilen)</b></td>`:'<td></td>';
+    }).join('')+'</tr>':'';
+    this.filtered=r;
     this.root.querySelector('.count').textContent=`${r.length} Einträge`;
     this.root.querySelector('.pager').innerHTML= pages>1
       ? `<button data-act="prev" ${this.page===0?'disabled':''}>Zurück</button> Seite ${this.page+1} / ${pages} <button data-act="next" ${this.page>=pages-1?'disabled':''}>Weiter</button>` : '';

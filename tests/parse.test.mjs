@@ -25,7 +25,8 @@ assert.equal(r.type,'income'); assert.equal(r.tx[0].amount,10); assert.equal(r.t
 // Kontoauszug mit Summenprüfung (stimmig / unstimmig) und Vorzeichen
 const st=['Kontoauszug Nr 4/2008 vom 28.04.2008','IBAN DE89 3704 0044 0532 0130 00','Alter Kontostand -298,87 H','01.04. 01.04. Gehalt Firma GmbH 953,87 H','10.04. 10.04. Stadtwerke Strom 294,44 S','Neuer Kontostand 360,56 H'];
 r=parseDocument(st); assert.equal(r.type,'statement'); assert.equal(r.tx.length,2); assert.equal(r.tx[1].amount,-294.44); assert.equal(r.tx[1].type,'BANK_OUT'); assert.equal(r.warnings.length,0);
-st[5]='Neuer Kontostand 999,00 H'; assert.equal(parseDocument(st).warnings.length,1);
+st[5]='Neuer Kontostand 999,00 H'; r=parseDocument(st);
+assert.ok(r.warnings.some(w=>w.includes('fehlen vermutlich')&&w.includes('2008-04-01')&&w.includes('2008-04-10'))); assert.equal(r.check.diff,-638.44+0);
 // identische Zeilen im selben Dokument bleiben beide erhalten (eindeutige Schlüssel)
 r=parseDocument(['Kontoauszug vom 30.06.2020','IBAN DE89 3704 0044 0532 0130 00','03.06. 03.06. Kaffee 3,00 S','03.06. 03.06. Kaffee 3,00 S']); assert.equal(new Set(r.tx.map(t=>t.key)).size,2);
 // Unbekanntes Dokument

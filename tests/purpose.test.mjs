@@ -1,0 +1,10 @@
+import { Categorizer, PurposeAnalyzer } from '../js/depot/categorize.js';
+import assert from 'node:assert';
+const mk=(n,d,a)=>({counterparty:n,name:n,description:'Überweisung · '+d,amount:a});
+const tx=[mk('Anna Muster','Umbuchung Dezember',-100),mk('Bob Beispiel','Umbuchung Januar',-50),mk('Carl X','Umbuchung Februar',-20),mk('Dora Y','Rechnung 55',-9)];
+assert.equal(Categorizer.categoryOf(tx[0],{}),'Umbuchung/Sparen');
+const r=PurposeAnalyzer.learn(tx,{},{});
+assert.ok(r.terms.find(x=>x.term==='umbuchung')&&r.terms[0].count===3);
+assert.equal(Categorizer.categoryOf(tx[1],{},{purposeMap:{umbuchung:'Eigene'}}),'Eigene');
+assert.equal(Categorizer.categoryOf(tx[1],{'Bob Beispiel':'Wohnen'},{purposeMap:{umbuchung:'Eigene'}}),'Wohnen');
+console.log('Purpose-Tests bestanden');

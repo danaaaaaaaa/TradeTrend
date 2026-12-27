@@ -38,3 +38,12 @@ keine Vorabpauschale) und keine Steuerberatung.
 - Ausgaben werden HTML-escaped, CSV-Export schützt vor Formel-Injection, Dateigrößen und Backup-Struktur werden geprüft.
 - **Das Repository ist öffentlich:** `data/isins.txt`, `data/prices.json` und `data/history.json` zeigen, welche Wertpapiere du hältst. Wer das nicht möchte, nutzt ein privates Repository oder trägt Kurse manuell ein.
 - Tests: `node tests/parse.test.mjs` (PDF-Auswertung), `node tests/recurring.test.mjs` (wiederkehrende Zahlungen).
+
+
+## Konto- und Depot-Auswertung (Ergänzungen)
+
+- **Kontostandprüfung**: Bei jedem Kontoauszug wird Anfangssaldo + Buchungen mit dem ausgewiesenen Schlusssaldo verglichen. Bei Abweichung zeigt der Reiter Konto den Zeitraum, in dem Buchungen fehlen müssen, und den Fehlbetrag; zusätzlich werden Lücken zwischen aufeinanderfolgenden Auszügen erkannt.
+- **Empfänger/Absender**: Klick auf den Namen zeigt alle Einzelbuchungen (mit Summenzeile). Kategorien lassen sich einzeln, per Mehrfachauswahl und mit eigenen Kategorien zuweisen.
+- **Verwendungszwecke**: Häufige Begriffe (ab 3 Buchungen, z. B. „Umbuchung“) werden automatisch ausgewertet und kategorisiert; die Zuordnung ist änderbar.
+- **Summenzeilen** unter gefilterten Tabellen.
+- **Depot**: Spalten Kurs, Marktwert, unrealisierter/realisierter Gewinn. Aktuelle Kurse kommen nur über die GitHub Action (ISINs in `data/isins.txt`); fehlt ein Kurs, wird gewarnt und kann ein Kurs manuell eingetragen werden.

@@ -12,7 +12,7 @@ export class Recurring {
   static GRACE_DAYS=10;
 
   /** tx: Transaktionen mit gesetztem kind; catMap: Nutzerzuordnung payee -> Kategorie. Liefert Serien, größte zuerst */
-  static detect(tx,catMap={}){
+  static detect(tx,catMap={},extra={}){
     const rel=tx.filter(t=>Recurring.KINDS.includes(t.kind)&&t.amount!==0);
     if(!rel.length) return {series:[],ref:null};
     const ref=rel.reduce((m,t)=>t.ts>m?t.ts:m,0);
@@ -25,7 +25,7 @@ export class Recurring {
     }
     const series=[];
     for(const [k,list] of groups){
-      const s=Recurring.analyze(list,k.endsWith('|in')?'in':'out',ref,catMap,covered);
+      const s=Recurring.analyze(list,k.endsWith('|in')?'in':'out',ref,catMap,covered,extra);
       if(s) series.push(s);
     }
     series.sort((a,b)=>b.monthly-a.monthly);
@@ -36,7 +36,7 @@ export class Recurring {
   static addMonths(ts,n){ const d=new Date(ts); const day=d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth()+n);
     const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate(); d.setUTCDate(Math.min(day,last)); return d.getTime(); }
 
-  static analyze(list,dir,ref,catMap,covered){
+  static analyze(list,dir,ref,catMap,covered,extra={}){
     list=[...list].sort((a,b)=>a.ts-b.ts);
     const byMonth=new Map();
     for(const t of list) (byMonth.get(t.month)||byMonth.set(t.month,[]).get(t.month)).push(t);
@@ -67,9 +67,9 @@ export class Recurring {
     const sample=list[list.length-1], payee=Categorizer.payeeOf(sample);
     const monthly=amt/iv.months;
     const perMonth={}; months.forEach((m,i)=>{ perMonth[m]=amts[i]; });
-    return {payee,dir,category:Categorizer.categoryOf(sample,catMap),interval:iv.key,intervalMonths:iv.months,amount:amt,monthly,
+    return {payee,dir,category:Categorizer.categoryOf(sample,catMap,extra),interval:iv.key,intervalMonths:iv.months,amount:amt,monthly,
       count:list.length,first:list[0].date,last:last.date,next:new Date(next).toISOString().slice(0,10),status,missing,changed,perMonth,
-      internal:Categorizer.categoryOf(sample,catMap)===Categorizer.INTERNAL};
+      internal:Categorizer.categoryOf(sample,catMap,extra)===Categorizer.INTERNAL};
   }
   static _yearly(byMonth){ const m=[...byMonth.keys()].sort(); return m.length===2&&m[0].slice(5)===m[1].slice(5); }
 }
