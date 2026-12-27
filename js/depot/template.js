@@ -106,7 +106,9 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Kontostand-Verlauf (kumulierte Buchungen)</h3><div class="chart"><canvas id="cBankBal"></canvas></div></div>
       <div class="card"><h3>Top 10 Empfänger (Ausgaben)</h3><div class="chart"><canvas id="cPayees"></canvas></div></div>
       <div class="card"><h3>Top 10 Absender (Eingänge)</h3><div class="chart"><canvas id="cSenders"></canvas></div></div>
+      <div class="card"><h3>Ausgaben nach Kategorie</h3><div class="chart"><canvas id="cCats"></canvas></div></div>
     </div>
+    <div class="card mt"><h3>Empfänger &amp; Absender – Kategorien zuordnen</h3><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="tbl-wrap" id="payeeTable"></div></div>
   </section>
 
   <!-- Ausgaben -->

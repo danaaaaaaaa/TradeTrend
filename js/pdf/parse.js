@@ -152,11 +152,65 @@ function parseStatement(lines,text){
   return {type:'statement',label:'Kontoauszug',tx,warnings};
 }
 
+
+/* ---------- Kontoauszug mit mehrzeiligen Buchungen (z. B. C24): "Buchung Valuta Transaktionsinformation Betrag" ---------- */
+/** Behebt OCR-Fehler beim Vorzeichen: Welche Buchungen ohne Vorzeichen müssen Gutschriften sein, damit die Summe stimmt? */
+function solveUnsure(rows,target){
+  const base=rows.reduce((s,r)=>s+(r.neg?-r.cents:r.cents),0), diff=target-base;
+  const idx=rows.map((r,i)=>r.sure?-1:i).filter(i=>i>=0).slice(0,22);
+  if(diff===0) return {ok:true,flip:[]};
+  let found=[], n=idx.length;
+  const dfs=(i,sum,pick)=>{ if(found.length>1) return; if(i===n){ if(sum===diff) found.push([...pick]); return; }
+    dfs(i+1,sum,pick); pick.push(idx[i]); dfs(i+1,sum+2*rows[idx[i]].cents,pick); pick.pop(); };
+  dfs(0,0,[]);
+  return found.length===1?{ok:true,flip:found[0]}:{ok:false,flip:[],ambiguous:found.length>1};
+}
+
+function parseStatementMulti(lines,text){
+  const rowRe=new RegExp(`^\\D{0,3}(\\d{2})\\.(\\d{2})\\.\\s+\\d{2}\\.\\d{2}\\.\\s+([A-Za-zÄÖÜäöüß][\\wÄÖÜäöüß -]{3,40}?)\\s+([+-]?\\s?${NUM})\\s*€?$`);
+  const STOP=/Seite \d+ von|Ust\.?-?ID|Bank GmbH|Buchung\s+Valuta|Gemeinschaftskonto|Zusammenfassung|Startsaldo|Endsaldo|Kontobelastungen|Kontogutschriften|Weitere Informationen/i;
+  const rows=[]; let cur=null;
+  for(const l of lines){
+    const m=rowRe.exec(l);
+    if(m){ const raw=m[4].replace(/\s/g,''); const cents=Math.round(Math.abs(num(raw))*100);
+      cur={dm:[m[1],m[2]],art:m[3].trim(),cents,sure:/^[+-]/.test(raw),neg:raw.startsWith('-'),lines:[]}; rows.push(cur); }
+    else if(STOP.test(l)) cur=null;
+    else if(cur&&l.replace(/[^A-Za-zÄÖÜäöüß0-9]/g,'').length>=3&&cur.lines.length<5) cur.lines.push(l);
+  }
+  if(!rows.length||!/Buchung\s+Valuta|Transaktionsinformation|Kontoauszug/i.test(text)) return null;
+  const warnings=[];
+  // Zeitraum und Jahr: "01.12.2026 - 27.12.2026"
+  const per=new RegExp(`(${DATE})\\s*[-–]\\s*(${DATE})`).exec(text);
+  const endYear=per?+per[2].slice(6):new Date().getFullYear(), endMonth=per?+per[2].slice(3,5):12;
+  const g=re=>{ const m=new RegExp(`${re}[^\\d-]{0,250}?(-?\\s?${NUM})`,'i').exec(text); return m?Math.round(num(m[1].replace(/\s/g,''))*100):null; };
+  const open=g('Startsaldo'), close=g('Endsaldo');
+  // Vorzeichen ohne +/-: Standard Ausgang (Karte, Lastschrift …), Gutschriftsworte Eingang
+  for(const r of rows) if(!r.sure) r.neg=!/Gutschrift|Gehalt|Eingang|Lohn|Erstattung/i.test(r.art);
+  const unsure=rows.filter(r=>!r.sure).length;
+  if(open!=null&&close!=null){
+    const sol=solveUnsure(rows,close-open);
+    if(sol.ok) sol.flip.forEach(i=>{ rows[i].neg=!rows[i].neg; if(sol.flip.length) warnings.push(`Vorzeichen einer Buchung per Summenprüfung korrigiert (${rows[i].dm.join('.')}.)`); });
+    else warnings.push('Summenprüfung: Anfangssaldo + Buchungen ≠ Endsaldo'+(sol.ambiguous?' (Vorzeichen nicht eindeutig korrigierbar)':'')+' – bitte prüfen');
+  } else if(unsure) warnings.push(`${unsure} Buchung(en) ohne Vorzeichen – Eingang/Ausgang geschätzt`);
+  const iban=((/\bIBAN\D{0,3}\s*(DE\d{2}(?:\s?\d{4}){4}\s?\d{2})/.exec(text)||[])[1]||'konto').replace(/\s/g,'');
+  const tx=rows.map(r=>{
+    const mo=+r.dm[1], y=mo>endMonth+6?endYear-1:endYear, date=`${y}-${r.dm[1]}-${r.dm[0]}`;
+    const cp=r.lines.find(x=>!/^(IBAN|REF|RG|Kunde)\b/i.test(x))||'';
+    const purpose=r.lines.filter(x=>x!==cp).join(' ').replace(/\s+/g,' ');
+    const sgn=r.neg?-1:1;
+    return {key:['pdf-b',iban,date,(sgn*r.cents/100).toFixed(2),fnv((cp||r.art).toLowerCase().replace(/[^a-z]/g,'').slice(0,20))].join('|'),
+      date,type:r.neg?'BANK_OUT':'BANK_IN',name:(cp||r.art).slice(0,70),counterparty:(cp||r.art).slice(0,70),
+      amount:sgn*r.cents/100,description:(r.art+(purpose?' · '+purpose:'')).slice(0,250)};
+  });
+  return {type:'statement',label:'Kontoauszug',tx,warnings};
+}
+
 /** Erkennt die Dokumentart und liefert die Buchungen; null = nicht erkannt */
 export function parseDocument(lines){
   const text=lines.join('\n');
-  const res=parseStatement(lines,text)&&!/Sammelabrechnung|Wertpapierabrechnung/i.test(text)?parseStatement(lines,text)
-    :parseSettlement(lines,text)||parseOrder(lines,text)||parseIncome(lines,text)||parseStatement(lines,text);
+  const isDepotDoc=/Sammelabrechnung|Wertpapierabrechnung/i.test(text);
+  const res=(!isDepotDoc&&parseStatementMulti(lines,text))||(!isDepotDoc&&parseStatement(lines,text))
+    ||parseSettlement(lines,text)||parseOrder(lines,text)||parseIncome(lines,text)||parseStatement(lines,text);
   if(!res) return null;
   uniqueKeys(res.tx);
   return res;

@@ -30,4 +30,18 @@ st[5]='Neuer Kontostand 999,00 H'; assert.equal(parseDocument(st).warnings.lengt
 r=parseDocument(['Kontoauszug vom 30.06.2020','IBAN DE89 3704 0044 0532 0130 00','03.06. 03.06. Kaffee 3,00 S','03.06. 03.06. Kaffee 3,00 S']); assert.equal(new Set(r.tx.map(t=>t.key)).size,2);
 // Unbekanntes Dokument
 assert.equal(parseDocument(['Hallo Welt','nichts Verwertbares']),null);
+
+// Kontoauszug mit mehrzeiligen Buchungen (Aufbau C24, OCR-Zeilen); "48,19" hat das Minus verloren -> Summenprüfung korrigiert
+{
+  const L=['C24 Gemeinschaftskonto','Vorläufiger Kontoauszug 12/2026   Kontostand 440,93 €','01.12.2026 - 27.12.2026','Buchung Valuta       Transaktionsinformation     Betrag',
+   '24.12.       24.12.        Kartenzahlung       -68,99 €','ALDI SUED',
+   '21.12.       21.12.        Sparen        +6,00 €','C24 Smartkonto','Einkommensverteiler',
+   '11.12.        11.12.        Lastschrift        48,19 €','GC RE OCTOPUS ENERGY GERMANY GMBH','REF-B33972ECA5D0E936A7','IBAN: FR7617118820080000002438012 / BIC: GOAAFRP1',
+   'C24 Bank GmbH','Seite 1 von 2','Zusammenfassung','Startsaldo      1.000,00 €','Endsaldo      888,82 €'];
+  const r=parseDocument(L); assert.equal(r.type,'statement'); assert.equal(r.tx.length,3); assert.deepEqual(r.tx.map(t=>t.amount),[-68.99,6,-48.19]);
+  assert.equal(r.tx[0].counterparty,'ALDI SUED'); assert.equal(r.tx[2].counterparty,'GC RE OCTOPUS ENERGY GERMANY GMBH'); assert.equal(r.tx[0].date,'2026-12-24'); assert.equal(r.warnings.length,0);
+  const {Categorizer:C}=await import('../js/depot/categorize.js');
+  assert.equal(C.payeeOf(r.tx[0]),'Aldi'); assert.equal(C.categoryOf(r.tx[0]),'Lebensmittel'); assert.equal(C.categoryOf(r.tx[1]),'Umbuchung/Sparen');
+  assert.equal(C.payeeOf(r.tx[2]),'Octopus Energy'); assert.equal(C.categoryOf(r.tx[0],{Aldi:'Sonstiges'}),'Sonstiges');
+}
 console.log('Alle Parser-Tests bestanden');

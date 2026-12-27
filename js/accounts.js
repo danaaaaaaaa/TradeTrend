@@ -8,7 +8,7 @@ import { uid } from './util.js';
 export class AccountManager {
   constructor(db){ this.db=db; this.key=null; this.meta=null; this.accounts=new Map(); this._queue=Promise.resolve(); }
 
-  static emptyConfig(){ return {taxCfg:{allowance:1000,used:0,church:0,tf:{},px:{}},cashAdj:0}; }
+  static emptyConfig(){ return {taxCfg:{allowance:1000,used:0,church:0,tf:{},px:{}},cashAdj:0,catMap:{}}; }
 
   get unlocked(){ return !!this.key; }
 

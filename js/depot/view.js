@@ -5,6 +5,7 @@ import { Charts } from './charts.js';
 import { DataTable } from './table.js';
 import { DepotHistory } from './history.js';
 import { TaxCalculator, VorabCalculator } from './tax.js';
+import { Categorizer } from './categorize.js';
 import { accountSummary } from './summary.js';
 import { VIEW_HTML } from './template.js';
 
@@ -73,6 +74,11 @@ export class AccountView {
       setTimeout(()=>this.charts.resizeAll(),30);
     };
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
+    // Kategorie eines Empfängers/Absenders ändern
+    this.$('payeeTable').addEventListener('change',e=>{
+      const k=e.target.dataset.payee; if(k==null||this.readonly) return;
+      (this.account.cfg.catMap||={})[k]=e.target.value; this.persist(); this.renderBank();
+    });
     if(this.readonly){
       // Gesamtansicht: nur lesen – Import, Rechner und Datenverwaltung gehören zu den einzelnen Konten
       ['btnUpload','btnPdf'].forEach(id=>this.$(id).hidden=true);
@@ -469,20 +475,34 @@ export class AccountView {
   }
 
 
-  /* ---------- Konto (Kontoauszüge) ---------- */
+  /* ---------- Konto (Kontoauszüge): Empfänger/Absender und Kategorien ---------- */
   renderBank(){
     const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
-    if(!bank.length){ this.$('kpiBank').innerHTML=''; ['cBankFlow','cBankBal','cPayees','cSenders'].forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
-    const an=this.an, s=an.summary(), L=an.months().map(Fmt.month);
+    const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats'];
+    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('payeeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
+    const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap), payee=t=>Categorizer.payeeOf(t);
+    // Umbuchungen zwischen eigenen Konten/Sparfächern verfälschen Einnahmen und Ausgaben -> getrennt behandeln
+    const ext=bank.filter(t=>cat(t)!==Categorizer.INTERNAL), internal=bank.length-ext.length;
+    const an=new Analytics(ext), s=an.summary(), L=an.months().map(Fmt.month);
     const inn=an.kindSeries('bankIn'), out=an.kindSeries('bankOut');
-    this.$('kpiBank').innerHTML=this.kpi('Eingänge',Fmt.eur(s.bankIn),'','pos')+this.kpi('Ausgänge',Fmt.eur(s.bankOut))+
-      this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0));
-    this.charts.draw('cBankFlow','bar',{labels:L,datasets:[{label:'Eingänge',data:inn,backgroundColor:PALETTE[1]},{label:'Ausgänge',data:out.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
-    this.charts.draw('cBankBal','line',{labels:L,datasets:[{label:'Kumuliert',data:an.cumulative(inn.map((v,i)=>v-out[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});
-    const payees=an.groupSum(t=>t.kind==='bankOut',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
-    const senders=an.groupSum(t=>t.kind==='bankIn',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    this.$('kpiBank').innerHTML=this.kpi('Eingänge',Fmt.eur(s.bankIn),'ohne Umbuchungen/Sparen','pos')+this.kpi('Ausgaben',Fmt.eur(s.bankOut),'ohne Umbuchungen/Sparen')+
+      this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0),`davon ${internal} Umbuchungen/Sparen`);
+    this.charts.draw('cBankFlow','bar',{labels:L,datasets:[{label:'Eingänge',data:inn,backgroundColor:PALETTE[1]},{label:'Ausgaben',data:out.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    const all=this.an, ai=all.kindSeries('bankIn'), ao=all.kindSeries('bankOut');
+    this.charts.draw('cBankBal','line',{labels:all.months().map(Fmt.month),datasets:[{label:'Kumuliert',data:all.cumulative(ai.map((v,i)=>v-ao[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});
+    const top=(kind)=>an.groupSum(t=>t.kind===kind,payee,Analytics.value).slice(0,10);
+    const payees=top('bankOut'), senders=top('bankIn');
     this.charts.draw('cPayees','bar',{labels:payees.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:payees.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
     this.charts.draw('cSenders','bar',{labels:senders.map(x=>x[0].slice(0,26)),datasets:[{label:'Eingänge',data:senders.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
+    const cats=an.groupSum(t=>t.kind==='bankOut',cat,Analytics.value);
+    this.charts.draw('cCats','bar',{labels:cats.map(x=>x[0]),datasets:[{label:'Ausgaben',data:cats.map(x=>x[1]),backgroundColor:PALETTE[2]}]},{horizontal:1});
+    // Tabelle: alle Empfänger/Absender mit änderbarer Kategorie (gilt für alle Buchungen dieses Namens)
+    const by=new Map();
+    for(const t of bank){ const k=payee(t), e=by.get(k)||{n:0,sum:0,cat:cat(t)}; e.n++; e.sum+=t.amount; by.set(k,e); }
+    const rows=[...by].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum)).slice(0,300);
+    const opts=c=>Categorizer.CATEGORIES.map(x=>`<option${x===c?' selected':''}>${Fmt.esc(x)}</option>`).join('');
+    this.$('payeeTable').innerHTML='<table><thead><tr><th>Empfänger / Absender</th><th>Kategorie</th><th class="r">Buchungen</th><th class="r">Summe</th></tr></thead><tbody>'+
+      rows.map(([k,e])=>`<tr><td>${Fmt.esc(k)}</td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(e.cat)}</select></td><td class="r">${e.n}</td><td class="r ${Fmt.cls(e.sum)}">${Fmt.eur(e.sum)}</td></tr>`).join('')+'</tbody></table>';
   }
 
   /** Bestand, Import-Protokoll (mit Rückgängig-Knopf je Import) */
