@@ -1,2 +1,13 @@
 # ISINs für den automatischen Kursabruf, eine pro Zeile.
 # In der App: Reiter "Freibetrag-Rechner" -> "ISIN-Liste laden" und den Inhalt hier einfügen.
+IE00B4L5Y983
+LU0635178014
+LU1781541179
+IE00BK1PV551
+IE00BKM4GZ66
+LU0908500753
+LU2573966905
+US30303M1027
+IE000BI8OT95
+US84615Q1031
+FR0014010HV4
