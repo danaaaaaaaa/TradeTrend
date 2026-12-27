@@ -1,0 +1,505 @@
+import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS } from '../util.js';
+import { CsvParser, Transaction } from './csv.js';
+import { Analytics } from './analytics.js';
+import { Charts } from './charts.js';
+import { DataTable } from './table.js';
+import { DepotHistory } from './history.js';
+import { TaxCalculator, VorabCalculator } from './tax.js';
+import { accountSummary } from './summary.js';
+import { VIEW_HTML } from './template.js';
+
+/**
+ * Ansicht eines Kontos (oder aller Konten zusammen, readonly).
+ * host: Element, in das gerendert wird; account: Konto-Objekt; ctx: {prices, save(account), importer, onBack, onLock, readonly}
+ */
+export class AccountView {
+  constructor(host,account,ctx){
+    // eigener Container, damit Ereignis-Listener mit der Ansicht verschwinden
+    this.parent=host; host=document.createElement('div'); this.parent.appendChild(host);
+    this.host=host; this.account=account; this.ctx=ctx; this.prices=ctx.prices; this.readonly=!!ctx.readonly;
+    this.charts=new Charts(); this.all=[]; this.view=[]; this.an=null;
+    this.taxCfg=account.cfg.taxCfg;
+    host.innerHTML=VIEW_HTML;
+    this.$=id=>host.querySelector('#'+id);
+    $('toast').classList.remove('show');
+    this.$('accTitle').textContent='📊 '+account.name;
+    this.buildTables();
+    this.bind();
+    this.reload();
+  }
+
+  /** Aufräumen beim Verlassen der Ansicht */
+  destroy(){ Object.values(this.charts.inst).forEach(c=>c.destroy()); this.charts.inst={}; this.host.remove(); }
+
+  get cashAdj(){ return this.account.cfg.cashAdj||0; }
+  persist(){ if(!this.readonly) return this.ctx.save(this.account); }
+
+  buildTables(){
+    this.posTable=new DataTable(this.$('posTable'),[
+      {label:'Name',val:p=>p.name.toLowerCase(),html:p=>`${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small>`},
+      {label:'Status',val:p=>p.open?1:0,html:p=>`<span class="badge">${p.open?'offen':'geschlossen'}</span>`},
+      {label:'Stück',right:1,val:p=>p.shares,html:p=>Fmt.num(p.shares)},
+      {label:'Ø Kaufkurs',right:1,val:p=>p.avgBuy,html:p=>Fmt.eur(p.avgBuy)},
+      {label:'Gekauft',right:1,val:p=>p.buyAmt,html:p=>Fmt.eur(p.buyAmt)},
+      {label:'Verkauft',right:1,val:p=>p.sellAmt,html:p=>Fmt.eur(p.sellAmt)},
+      {label:'Netto investiert',right:1,val:p=>p.netInvested,html:p=>Fmt.eur(p.netInvested)},
+      {label:'Dividenden',right:1,val:p=>p.dividends,html:p=>`<span class="${Fmt.cls(p.dividends)}">${Fmt.eur(p.dividends)}</span>`}
+    ],{sortIndex:6,searchFn:p=>(p.name+' '+p.symbol).toLowerCase()});
+    this.txTable=new DataTable(this.$('txTable'),[
+      {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
+      {label:'Typ',val:t=>Fmt.label(t.type),html:t=>`<span class="badge">${Fmt.esc(Fmt.label(t.type))}</span>`},
+      {label:'Name',val:t=>(t.name||t.counterparty).toLowerCase(),html:t=>Fmt.esc(t.name||t.counterparty)},
+      {label:'Stück',right:1,val:t=>t.shares,html:t=>t.shares?Fmt.num(t.shares):''},
+      {label:'Kurs',right:1,val:t=>t.price,html:t=>t.price?Fmt.eur(t.price):''},
+      {label:'Betrag',right:1,val:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Gebühr',right:1,val:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
+      {label:'Steuer',right:1,val:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
+      {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
+    ],{sortIndex:0,pageSize:30,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
+  }
+
+  /* ---------- Ereignisse ---------- */
+  bind(){
+    const cfg=this.taxCfg;
+    this.$('btnBack').onclick=()=>this.ctx.onBack();
+    this.$('btnLock').onclick=()=>this.ctx.onLock();
+    this.$('btnTheme').onclick=()=>this.ctx.toggleTheme(()=>this.render());
+    this.$('period').onchange=()=>this.render();
+    this.$('typeFilter').onchange=()=>this.renderTxTable();
+    this.$('tabs').onclick=e=>{
+      const b=e.target.closest('button'); if(!b) return;
+      this.host.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x===b));
+      this.host.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));
+      setTimeout(()=>this.charts.resizeAll(),30);
+    };
+    this.$('btnExportCsv').onclick=()=>this.exportCsv();
+    if(this.readonly){
+      // Gesamtansicht: nur lesen – Import, Rechner und Datenverwaltung gehören zu den einzelnen Konten
+      ['btnUpload','btnPdf'].forEach(id=>this.$(id).hidden=true);
+      this.host.querySelectorAll('[data-tab=tax],[data-tab=data]').forEach(b=>b.hidden=true);
+      this.$('empty').querySelectorAll('button').forEach(b=>b.hidden=true);
+      return;
+    }
+    const pickCsv=()=>this.$('file').click(), pickPdf=()=>this.$('filePdf').click();
+    ['btnUpload','btnUpload2','btnUpload3'].forEach(id=>this.$(id).onclick=pickCsv);
+    ['btnPdf','btnPdf2','btnPdf3'].forEach(id=>this.$(id).onclick=pickPdf);
+    this.$('file').onchange=e=>{ this.handleCsv([...e.target.files]); e.target.value=''; };
+    this.$('filePdf').onchange=e=>{ this.handlePdf([...e.target.files]); e.target.value=''; };
+    const drop=this.$('drop');
+    ['dragover','dragenter'].forEach(ev=>this.host.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+    ['dragleave','drop'].forEach(ev=>this.host.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+    this.host.addEventListener('drop',e=>{
+      const fs=[...e.dataTransfer.files];
+      this.handleCsv(fs.filter(f=>!/\.pdf$/i.test(f.name)));
+      this.handlePdf(fs.filter(f=>/\.pdf$/i.test(f.name)));
+    });
+    // Freibetrag-Rechner
+    this.$('taxAllowance').value=cfg.allowance; this.$('taxUsed').value=cfg.used; this.$('taxChurch').value=String(cfg.church);
+    ['taxAllowance','taxUsed','taxChurch'].forEach(id=>this.$(id).onchange=()=>{
+      cfg.allowance=Math.max(0,parseFloat(this.$('taxAllowance').value)||0);
+      cfg.used=Math.max(0,parseFloat(this.$('taxUsed').value)||0);
+      cfg.church=parseFloat(this.$('taxChurch').value)||0;
+      this.persist(); this.renderTax();
+    });
+    this.$('btnUsedEstimate').onclick=()=>{
+      const e=this.usedAllowanceEstimate(String(new Date().getFullYear()));
+      cfg.used=Math.round(e.used*100)/100; this.$('taxUsed').value=cfg.used;
+      this.persist(); this.renderTax(); this.renderUsedBreakdown(e);
+      toast(`Genutzter Freibetrag ${e.year}: ${Fmt.eur(cfg.used)} (Schätzung, Aufstellung unten prüfen)`);
+    };
+    this.$('cashAdj').value=this.cashAdj;
+    this.$('cashAdj').onchange=()=>{
+      this.account.cfg.cashAdj=parseFloat(this.$('cashAdj').value)||0;
+      this.persist(); this.renderNow();
+    };
+    this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.renderNow(); this.renderHistory(); toast('Kurse neu geladen'); };
+    this.$('btnIsins').onclick=()=>this.exportIsins();
+    this.$('taxTable').addEventListener('change',e=>{
+      const el=e.target, k=el.dataset.k; if(!k) return;
+      if(el.classList.contains('tf')) cfg.tf[k]=parseFloat(el.value);
+      else { const v=parseFloat(el.value.replace(',','.')); if(isNaN(v)||v<=0) delete cfg.px[k]; else cfg.px[k]=v; }
+      this.persist(); this.renderTax(); this.renderNow(); this.renderHistory(); // Kurs wirkt auch auf Depotwert
+    });
+    this.$('btnExportJson').onclick=()=>download('depot-backup.json',JSON.stringify(this.all.map(t=>t.raw)),'application/json');
+    this.$('btnClear').onclick=async()=>{
+      if(confirm('Wirklich alle Daten dieses Kontos löschen?')){ this.account.tx=[]; this.account.log=[]; await this.persist(); this.reload(); toast('Alle Daten des Kontos gelöscht'); }
+    };
+    this.$('importLog').addEventListener('click',async e=>{
+      const id=e.target.dataset.undo; if(!id) return;
+      if(!confirm('Diesen Import rückgängig machen? Die zugehörigen Transaktionen werden entfernt.')) return;
+      this.account.tx=this.account.tx.filter(t=>t.src!==id); this.account.log=this.account.log.filter(l=>l.id!==id);
+      await this.persist(); this.reload(); toast('Import rückgängig gemacht');
+    });
+  }
+
+  /* ---------- Import ---------- */
+  /** Fügt neue Transaktionen hinzu (Duplikate über den Schlüssel erkannt); liefert {added, skipped} */
+  addTransactions(items,logEntry){
+    const known=new Set(this.account.tx.map(t=>t.key)); let added=0;
+    for(const t of items){ if(known.has(t.key)) continue; known.add(t.key); t.src=logEntry.id; this.account.tx.push(t); added++; }
+    Object.assign(logEntry,{added,skipped:items.length-added});
+    this.account.log.unshift(logEntry); this.account.log=this.account.log.slice(0,500);
+    return logEntry;
+  }
+
+  async handleCsv(files){
+    if(!files.length) return;
+    let added=0, skipped=0; const errors=[];
+    for(const f of files){
+      try{
+        if(f.size>LIMITS.csv) throw new Error('Datei zu groß (max. 25 MB)');
+        const text=await f.text();
+        let raws=f.name.toLowerCase().endsWith('.json')?JSON.parse(text):CsvParser.parse(text);
+        if(!Array.isArray(raws)||raws.some(r=>!r||typeof r!=='object')) throw new Error('unerwartetes Format');
+        const items=raws.map(r=>Transaction.from(r)).filter(Boolean);
+        if(!items.length){ errors.push(`${f.name}: keine gültigen Zeilen`); continue; }
+        const l=this.addTransactions(items,{id:crypto.randomUUID(),when:new Date().toLocaleString('de-DE'),name:f.name,kind:'csv',type:'CSV',warnings:[]});
+        added+=l.added; skipped+=l.skipped;
+      }catch(e){ errors.push(`${f.name}: ${e.message}`); }
+    }
+    await this.persist(); this.reload();
+    toast(`${added} neu gespeichert, ${skipped} bereits vorhanden`+(errors.length?` – Fehler: ${errors.join('; ')}`:''));
+  }
+
+  async handlePdf(files){
+    if(!files.length) return;
+    if(this.busy) return toast('Es läuft bereits ein PDF-Import');
+    this.busy=true; this.ctx.setBusy(true);
+    const box=this.$('pdfProgress'); box.hidden=false;
+    try{
+      const res=await this.ctx.importer.run(files,{
+        knownHashes:new Set(this.account.log.filter(l=>l.hash).map(l=>l.hash)),
+        box, tabs:this.$('tabs'),
+        add:(items,entry)=>this.addTransactions(items,entry),
+        persist:()=>this.persist()
+      });
+      await this.persist(); this.reload();
+      toast(`PDF-Import: ${res.docs} Dokument(e), ${res.added} neue Buchungen, ${res.skipped} bereits vorhanden, ${res.failed} nicht auswertbar`);
+    }catch(e){ toast('PDF-Import fehlgeschlagen: '+e.message); }
+    finally{ this.busy=false; this.ctx.setBusy(false); }
+  }
+
+  /* ---------- Daten laden / filtern ---------- */
+  reload(){
+    this.all=[...this.account.tx].sort((a,b)=>a.ts-b.ts);
+    new Analytics(this.all); // setzt t.kind
+    const cur=this.all.find(t=>t.currency)?.currency; if(cur) Fmt.currency=cur;
+    this.buildPeriods(); this.buildTypeFilter(); this.render();
+  }
+
+  buildPeriods(){
+    const sel=this.$('period'), keep=sel.value;
+    const years=[...new Set(this.all.map(t=>t.year))].sort().reverse();
+    sel.innerHTML='<option value="all">Gesamter Zeitraum</option><option value="12m">Letzte 12 Monate</option>'+years.map(y=>`<option value="${Fmt.esc(y)}">${Fmt.esc(y)}</option>`).join('');
+    if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
+  }
+
+  buildTypeFilter(){
+    const sel=this.$('typeFilter'), keep=sel.value;
+    const types=[...new Set(this.all.map(t=>t.type))].sort();
+    sel.innerHTML='<option value="">Alle Typen</option>'+types.map(t=>`<option value="${Fmt.esc(t)}">${Fmt.esc(Fmt.label(t))}</option>`).join('');
+    if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
+  }
+
+  filtered(){
+    const p=this.$('period').value;
+    if(p==='all') return this.all;
+    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); return this.all.filter(t=>t.ts>=c.getTime()); }
+    return this.all.filter(t=>t.year===p);
+  }
+
+  /* ---------- Rendering ---------- */
+  render(){
+    const has=this.all.length>0;
+    this.$('empty').hidden=has;
+    this.host.querySelectorAll('.tab').forEach(t=>t.classList.toggle('invisible',!has&&t.id!=='tab-data'));
+    this.view=this.filtered(); this.an=new Analytics(this.view);
+    this.$('tabBank').hidden=!this.all.some(t=>t.kind==='bankIn'||t.kind==='bankOut');
+    if(!this.readonly) this.renderData();
+    if(!has) return;
+    this.renderNow(); this.renderOverview(); this.renderDepot(); this.renderIncome(); this.renderBank(); this.renderSpend(); this.renderTxTable();
+    if(!this.readonly) this.renderTax();
+  }
+
+  /** Marktwert und Einstand der offenen Positionen, Cash, Gesamtvermögen */
+  currentPortfolio(){ return accountSummary(this.all,this.prices,this.account.cfg); }
+
+  renderNow(){
+    if(!this.all.length){ this.$('kpiNow').innerHTML=''; return; }
+    const p=this.currentPortfolio();
+    const upd=this.prices.data.updated;
+    const stand=p.fallback?`${p.fallback} von ${p.count} Positionen ohne aktuellen Kurs (letzter Handelskurs)`:(upd?`Kurse vom ${new Date(upd).toLocaleDateString('de-DE')}`:'');
+    this.$('kpiNow').innerHTML=
+      this.kpi('Gesamtvermögen',Fmt.eur(p.total),p.cashReliable?'Portfolio + Cash':'nur Portfolio (Cash nicht ermittelbar)')+
+      this.kpi('Portfoliowert',Fmt.eur(p.value),`${stand}${stand?' · ':''}<span class="${Fmt.cls(p.gain)}">${Fmt.eur(p.gain)} unrealisiert</span>`)+
+      this.kpi('Cash',p.cashReliable?Fmt.eur(p.cash):'–',p.cashReliable?'Summe der Buchungen':'Keine Einzahlungen/Kontoauszüge importiert – Cash-Korrektur im Tab „Daten“');
+  }
+
+  /** Kachel; label/sub sind feste bzw. bereits formatierte Texte (keine Nutzereingaben) */
+  kpi(label,value,sub='',cls=''){ return `<div class="card kpi"><div class="label">${label}</div><div class="value ${cls}">${value}</div><div class="sub">${sub}</div></div>`; }
+
+  renderOverview(){
+    const s=this.an.summary(), ms=this.an.months(), L=ms.map(Fmt.month);
+    this.$('kpiOverview').innerHTML=
+      this.kpi('Einzahlungen',Fmt.eur(s.deposit))+this.kpi('Auszahlungen',Fmt.eur(s.withdrawal))+
+      this.kpi('Netto-Einzahlung',Fmt.eur(s.net),'',Fmt.cls(s.net))+this.kpi('Netto investiert',Fmt.eur(s.netInvested),`Käufe ${Fmt.eur(s.buy)}`)+
+      this.kpi('Erträge',Fmt.eur(s.income),`Dividenden ${Fmt.eur(s.dividend)}`,'pos')+this.kpi('Gebühren + Steuern',Fmt.eur(s.fees+s.taxes),`Gebühren ${Fmt.eur(s.fees)}`)+
+      this.kpi('Transaktionen',Fmt.num(s.count,0),s.first?`${Fmt.date(s.first)} – ${Fmt.date(s.last)}`:'');
+    const dep=this.an.kindSeries('deposit'), wd=this.an.kindSeries('withdrawal');
+    const buy=this.an.kindSeries('buy'), sell=this.an.kindSeries('sell');
+    this.charts.draw('cCum','line',{labels:L,datasets:[
+      {label:'Netto-Einzahlungen',data:this.an.cumulative(dep.map((v,i)=>v-wd[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.25,pointRadius:0},
+      {label:'Netto investiert',data:this.an.cumulative(buy.map((v,i)=>v-sell[i])),borderColor:PALETTE[2],tension:.25,pointRadius:0}]},{legend:1});
+    this.charts.draw('cFlow','bar',{labels:L,datasets:[
+      {label:'Einzahlungen',data:dep,backgroundColor:PALETTE[1]},
+      {label:'Auszahlungen',data:wd.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    const types=this.an.groupSum(()=>true,t=>Fmt.label(t.type),t=>Math.abs(t.amount));
+    this.charts.draw('cTypes','doughnut',{labels:types.map(x=>x[0]),datasets:[{data:types.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.charts.draw('cCount','bar',{labels:L,datasets:[{label:'Transaktionen',data:this.an.series(()=>true,()=>1),backgroundColor:PALETTE[0]}]},{plain:1});
+    const y=this.an.yearly();
+    this.$('yearTable').innerHTML='<table><thead><tr>'+['Jahr','Einzahlungen','Auszahlungen','Käufe','Verkäufe','Erträge','Gebühren','Steuern'].map((h,i)=>`<th class="${i?'r':''}">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      y.map(r=>`<tr><td>${r.year}</td>${[r.deposit,r.withdrawal,r.buy,r.sell,r.income,r.fees,r.taxes].map(v=>`<td class="r">${Fmt.eur(v)}</td>`).join('')}</tr>`).join('')+'</tbody></table>';
+  }
+
+  renderDepot(){
+    const s=this.an.summary(), pos=this.an.positions(), L=this.an.months().map(Fmt.month);
+    const open=pos.filter(p=>p.open);
+    this.$('kpiDepot').innerHTML=
+      this.kpi('Offene Positionen',open.length,`${pos.length} insgesamt`)+this.kpi('Käufe',Fmt.eur(s.buy))+
+      this.kpi('Verkäufe',Fmt.eur(s.sell))+this.kpi('Netto investiert',Fmt.eur(s.netInvested))+
+      this.kpi('Dividenden',Fmt.eur(s.dividend),'','pos');
+    const top=[...pos].filter(p=>p.netInvested>0).sort((a,b)=>b.netInvested-a.netInvested).slice(0,10);
+    this.charts.draw('cTop','bar',{labels:top.map(p=>p.name.slice(0,26)),datasets:[{label:'Netto investiert',data:top.map(p=>p.netInvested),backgroundColor:PALETTE[0]}]},{horizontal:1});
+    this.charts.draw('cBuySell','bar',{labels:L,datasets:[
+      {label:'Käufe',data:this.an.kindSeries('buy'),backgroundColor:PALETTE[0]},
+      {label:'Verkäufe',data:this.an.kindSeries('sell'),backgroundColor:PALETTE[2]}]},{legend:1});
+    const ac=this.an.groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
+    this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.posTable.setData(pos);
+    this.renderHistory();
+  }
+
+  /** Grenzen des gewählten Zeitraums als Zeitstempel [von, bis] */
+  periodBounds(){
+    const p=this.$('period').value, now=Date.now();
+    if(p==='all') return [0,now];
+    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); return [c.getTime(),now]; }
+    return [new Date(+p,0,1).getTime(),new Date(+p+1,0,1).getTime()-1];
+  }
+
+  /** Depotwert-Entwicklung in der Vergangenheit (ohne Prognose) */
+  renderHistory(){
+    const ids=['cHistVal','cHistGain','cHistPos'];
+    const clear=()=>{ this.$('kpiHist').innerHTML=''; this.$('histNote').textContent=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); };
+    const h=new DepotHistory(this.all,this.prices).compute();
+    if(!h) return clear();
+    const [from,to]=this.periodBounds();
+    const idx=h.dates.map((_,i)=>i).filter(i=>h.dates[i]>=from&&h.dates[i]<=to);
+    if(!idx.length) return clear();
+
+    const L=idx.map(i=>Fmt.date(new Date(h.dates[i]).toISOString().slice(0,10)));
+    const val=idx.map(i=>h.value[i]), cost=idx.map(i=>h.cost[i]), gain=val.map((v,j)=>v-cost[j]);
+    const cur=this.currentPortfolio(), gNow=cur.value-cur.cost, pctNow=cur.cost?gNow/cur.cost*100:0;
+    this.$('kpiHist').innerHTML=
+      this.kpi('Aktueller Depotwert',Fmt.eur(cur.value),'Wertpapiere, ohne Cash')+
+      this.kpi('Einstand (gehaltene Stücke)',Fmt.eur(cur.cost))+
+      this.kpi('Unrealisierter Gewinn',Fmt.eur(gNow),`${Fmt.num(pctNow,1)} %`,Fmt.cls(gNow));
+
+    this.charts.draw('cHistVal','line',{labels:L,datasets:[
+      {label:'Depotwert',data:val,borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0},
+      {label:'Einstand',data:cost,borderColor:PALETTE[2],borderDash:[5,4],tension:.2,pointRadius:0}]},{legend:1});
+    this.charts.draw('cHistGain','line',{labels:L,datasets:[
+      {label:'Unrealisierter Gewinn',data:gain,borderColor:PALETTE[0],fill:{target:'origin',above:PALETTE[1]+'33',below:PALETTE[3]+'33'},tension:.2,pointRadius:0}]});
+
+    // Wert je Position: die 8 größten einzeln, der Rest als "Übrige"
+    const series=[...h.byKey.entries()].map(([k,arr])=>({k,data:idx.map(i=>arr[i]||0)}));
+    series.sort((a,b)=>Math.max(...b.data)-Math.max(...a.data));
+    const top=series.slice(0,8), rest=series.slice(8);
+    const sets=top.map((s,n)=>({label:(h.names.get(s.k)||s.k).slice(0,22),data:s.data,backgroundColor:PALETTE[n]+'cc',borderColor:PALETTE[n],fill:true,pointRadius:0,tension:.2}));
+    if(rest.length) sets.push({label:'Übrige',data:idx.map((_,j)=>rest.reduce((a,s)=>a+s.data[j],0)),backgroundColor:PALETTE[9]+'cc',borderColor:PALETTE[9],fill:true,pointRadius:0,tension:.2});
+    this.charts.draw('cHistPos','line',{labels:L,datasets:sets},{stacked:1,legend:1});
+
+    const hasHist=Object.keys(this.prices.hist.series||{}).length>0;
+    this.$('histNote').textContent=!hasHist
+      ? 'Kein Kursverlauf (data/history.json) geladen – Werte beruhen auf den jeweils letzten eigenen Handelskursen.'
+      : 'Wochenschlusskurse, nur Wertpapiere ohne Cash; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt.'
+        +(h.fallbackKeys.size?` Bei ${h.fallbackKeys.size} Position(en) fehlt der Kursverlauf (zeitweise) – dort gilt der letzte eigene Handelskurs.`:'');
+  }
+
+  renderIncome(){
+    const s=this.an.summary(), L=this.an.months().map(Fmt.month);
+    const div=this.an.kindSeries('dividend'), int=this.an.kindSeries('interest');
+    this.$('kpiIncome').innerHTML=
+      this.kpi('Erträge gesamt',Fmt.eur(s.income),'','pos')+this.kpi('Dividenden',Fmt.eur(s.dividend))+this.kpi('Zinsen',Fmt.eur(s.interest))+
+      this.kpi('Ø pro Monat',Fmt.eur(L.length?s.income/L.length:0));
+    this.charts.draw('cInc','bar',{labels:L,datasets:[
+      {label:'Dividenden',data:div,backgroundColor:PALETTE[1]},{label:'Zinsen',data:int,backgroundColor:PALETTE[5]}]},{stacked:1,legend:1});
+    this.charts.draw('cIncCum','line',{labels:L,datasets:[{label:'Kumuliert',data:this.an.cumulative(div.map((v,i)=>v+int[i])),borderColor:PALETTE[1],backgroundColor:PALETTE[1]+'22',fill:true,tension:.25,pointRadius:0}]});
+    const top=this.an.groupSum(t=>t.kind==='dividend',t=>t.name||t.symbol,t=>t.amount).slice(0,10);
+    this.charts.draw('cDivTop','bar',{labels:top.map(x=>x[0].slice(0,26)),datasets:[{label:'Dividenden',data:top.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
+  }
+
+  renderSpend(){
+    const s=this.an.summary(), L=this.an.months().map(Fmt.month);
+    this.$('kpiSpend').innerHTML=
+      this.kpi('Kartenzahlungen',Fmt.eur(s.card))+this.kpi('Gebühren',Fmt.eur(s.fees))+this.kpi('Steuern',Fmt.eur(s.taxes))+
+      this.kpi('Ø Kartenausgaben / Monat',Fmt.eur(L.length?s.card/L.length:0));
+    this.charts.draw('cCard','bar',{labels:L,datasets:[{label:'Kartenzahlungen',data:this.an.kindSeries('card'),backgroundColor:PALETTE[3]}]});
+    const merch=this.an.groupSum(t=>t.kind==='card',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    this.charts.draw('cMerch','bar',{labels:merch.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:merch.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
+    const mcc=this.an.groupSum(t=>t.kind==='card',t=>t.mcc?(MCC_LABELS[t.mcc]||'MCC '+t.mcc):'Ohne Branche',Analytics.value).slice(0,10);
+    this.charts.draw('cMcc','doughnut',{labels:mcc.map(x=>x[0]),datasets:[{data:mcc.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
+    this.charts.draw('cCost','bar',{labels:L,datasets:[
+      {label:'Gebühren',data:this.an.series(()=>true,t=>Math.abs(t.fee)),backgroundColor:PALETTE[2]},
+      {label:'Steuern',data:this.an.series(()=>true,t=>Math.abs(t.tax)),backgroundColor:PALETTE[4]}]},{stacked:1,legend:1});
+  }
+
+
+  /**
+   * Schätzt den genutzten Freibetrag eines Jahres:
+   * (Dividenden + realisierte Gewinne/Verluste nach Teilfreistellung + Zinsen), nicht unter 0 und nicht über dem Freistellungsauftrag.
+   * Beträge werden so verwendet, wie sie in der CSV stehen.
+   */
+  usedAllowanceEstimate(year){
+    const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
+    const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
+    const isFund=k=>tfOf(k)>0||/FUND|ETF/i.test(cls.get(k)||'');
+    const isCrypto=k=>/CRYPTO/i.test(cls.get(k)||''); // Krypto: Trade Republic führt keine Steuer ab
+    // Aktienverkäufe haben einen eigenen Verlusttopf (Verluste nur mit Aktiengewinnen verrechenbar)
+    const isStock=k=>!isFund(k)&&!/BOND|CRYPTO|DERIV|CFD|PRIVATE/i.test(cls.get(k)||'');
+    const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0,vorab:0,vorabNet:0,vorabApprox:false,vorabMissing:0,vorabYear:+year-1,
+             items:[],potStock:0,potGeneral:0};
+    // Einzelposten: pot 'A' = Aktienverkäufe, 'G' = allgemeiner Topf (Dividenden, Zinsen, Fonds, Sonstiges)
+    const add=(kind,date,name,gross,tf,pot)=>{ const net=gross*(1-tf); e.items.push({kind,date,name,gross,tf,net,pot}); if(pot==='A') e.potStock+=net; else e.potGeneral+=net; return net; };
+    for(const t of this.all){
+      if(t.year!==year) continue;
+      e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
+      const k=t.symbol||t.name;
+      if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=add('Dividende/Ausschüttung',t.date,t.name||k,t.amount,tfOf(k),'G'); }
+      else if(t.kind==='interest'){ e.int+=t.amount; add('Zinsen',t.date,t.name||'Zinsen',t.amount,0,'G'); }
+    }
+    for(const s of new Analytics(this.all).realized()){
+      if(s.year!==year||isCrypto(s.key)) continue;
+      const tf=tfOf(s.key,s.assetClass);
+      e.sales++; e.gain+=s.gain; e.gainNet+=add('Verkauf',s.date,s.name,s.gain,tf,isStock(s.key)?'A':'G');
+      if(s.incomplete) e.incomplete++;
+    }
+    // Vorabpauschale des Vorjahres (gilt am 2. Januar dieses Jahres als zugeflossen) für alle Fonds
+    const vc=new VorabCalculator(this.all,this.prices);
+    const keys=new Set(this.all.filter(t=>t.kind==='buy'||t.kind==='sell').map(t=>t.symbol||t.name));
+    for(const k of keys){
+      if(!isFund(k)) continue;
+      const tf=tfOf(k), r=vc.position(k,e.vorabYear);
+      if(!r){ e.vorabMissing++; continue; }
+      if(r.vorab>0) e.vorabNet+=add('Vorabpauschale '+e.vorabYear,`${e.year}-01-02`,k,r.vorab,tf,'G');
+      e.vorab+=r.vorab; if(r.approx) e.vorabApprox=true;
+    }
+    // Verlustverrechnung: Aktienverluste nur gegen Aktiengewinne; allgemeine Verluste gegen alles
+    e.net=e.potStock>0?Math.max(0,e.potStock+e.potGeneral):Math.max(0,e.potGeneral);
+    // Wurde bereits Steuer abgeführt, war der Freibetrag bei der Bank aufgebraucht
+    e.exhausted=e.taxPaid>0.005;
+    e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,e.net);
+    return e;
+  }
+
+  /** Aufstellung der Schätzung, damit jede Zahl mit dem Steuerreport der Bank abgeglichen werden kann */
+  renderUsedBreakdown(e){
+    const row=(l,a,b,bold)=>`<tr${bold?' class="bold"':''}><td>${l}</td><td class="r">${a==null?'':Fmt.eur(a)}</td><td class="r">${b==null?'':Fmt.eur(b)}</td></tr>`;
+    const items=[...e.items].sort((x,y)=>x.date.localeCompare(y.date)).map(i=>
+      `<tr><td>${Fmt.date(i.date)}</td><td>${Fmt.esc(i.kind)}</td><td>${Fmt.esc(i.name)}</td><td>${i.pot==='A'?'Aktien':'allgemein'}</td><td class="r">${Fmt.eur(i.gross)}</td><td class="r">${Fmt.num(i.tf*100,0)} %</td><td class="r">${Fmt.eur(i.net)}</td></tr>`).join('');
+    this.$('usedBreakdown').innerHTML=`<table class="mt"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
+      row('Dividenden und Ausschüttungen',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO, ohne Krypto)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
+      row('Saldo Verlusttopf Aktien',null,e.potStock)+row('Saldo allgemeiner Topf',null,e.potGeneral)+
+      row('Steuerpflichtige Erträge nach Verlustverrechnung',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
+      `<p class="note">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustvorträge, Quellensteuer.`+
+      (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
+      (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
+      (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>'+
+      `<details><summary class="link">Einzelposten anzeigen (${e.items.length}) – zum Abgleich mit dem Steuerreport</summary><div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Name</th><th>Topf</th><th class="r">Betrag</th><th class="r">Teilfreist.</th><th class="r">steuerpflichtig</th></tr></thead><tbody>${items}</tbody></table></div></details>`;
+  }
+
+  renderTax(){
+    const cfg=this.taxCfg, calc=new TaxCalculator(cfg.allowance,cfg.used,cfg.church);
+    const pct=v=>Fmt.num(v*100,3)+' %';
+    this.$('taxSummary').innerHTML=`Restfreibetrag: <b>${Fmt.eur(calc.remaining)}</b> · Steuersatz auf steuerpflichtige Gewinne inkl. Soli`+
+      `${cfg.church?' und Kirchensteuer':''}: <b>${pct(calc.rate)}</b>`+(calc.remaining<=0?' · <span class="neg">Freibetrag bereits ausgeschöpft</span>':'');
+    const upd=this.prices.data.updated;
+    this.$('priceInfo').textContent=upd?`Kurse vom ${new Date(upd).toLocaleString('de-DE')}`:'Keine Kursdatei gefunden – Kurse manuell eintragen';
+
+    const an=new Analytics(this.all), lotsMap=an.lots();
+    const rows=an.positions().filter(p=>p.open).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{
+      const k=p.symbol||p.name, lots=lotsMap.get(k)||[];
+      const shares=lots.reduce((s,l)=>s+l.shares,0), cost=lots.reduce((s,l)=>s+l.shares*l.cost,0);
+      const auto=this.prices.get(k), manual=cfg.px[k], price=manual??(auto&&auto.price);
+      const tf=cfg.tf[k]??TaxCalculator.defaultTf(p.assetClass);
+      const opts=TaxCalculator.TF_OPTIONS.map(([v,l])=>`<option value="${v}" ${v===tf?'selected':''}>${l}</option>`).join('');
+      const src=manual?'<span class="badge" title="manuell">✎</span> ':(auto?'':'');
+      let cells=`<td>${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small></td>
+        <td><select class="tf" data-k="${Fmt.esc(k)}">${opts}</select></td>
+        <td class="r">${Fmt.num(shares)}</td>
+        <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
+        <td class="r">${Fmt.eur(cost)}</td>`;
+      if(!price) return `<tr>${cells}<td class="r muted" colspan="5">Kurs fehlt</td></tr>`;
+      const gain=shares*price-cost, plan=calc.plan(lots,price,tf);
+      const noGain=plan.all&&plan.gain<=0;
+      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain;
+      cells+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
+        <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
+        <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
+        <td class="r">${Fmt.eur(realized*(1-tf))}</td>
+        <td class="r">${Fmt.eur(calc.tax(gain,tf))}</td>`;
+      return `<tr>${cells}</tr>`;
+    });
+    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
+    this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,i)=>`<th class="${i>1?'r':''} nosort">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      (rows.join('')||'<tr><td colspan="10" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
+  }
+
+  /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */
+  exportIsins(){
+    const isins=[...new Set(new Analytics(this.all).positions().map(p=>p.symbol).filter(s=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(s)))];
+    if(!isins.length){ toast('Keine ISINs in den Positionen gefunden'); return; }
+    download('isins.txt',isins.join('\n')+'\n','text/plain');
+    toast(`${isins.length} ISINs exportiert – als data/isins.txt ins Repo hochladen`);
+  }
+
+  renderTxTable(){
+    const ty=this.$('typeFilter').value;
+    this.txTable.setData(this.view.filter(t=>!ty||t.type===ty));
+  }
+
+
+  /* ---------- Konto (Kontoauszüge) ---------- */
+  renderBank(){
+    const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
+    if(!bank.length){ this.$('kpiBank').innerHTML=''; ['cBankFlow','cBankBal','cPayees','cSenders'].forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
+    const an=this.an, s=an.summary(), L=an.months().map(Fmt.month);
+    const inn=an.kindSeries('bankIn'), out=an.kindSeries('bankOut');
+    this.$('kpiBank').innerHTML=this.kpi('Eingänge',Fmt.eur(s.bankIn),'','pos')+this.kpi('Ausgänge',Fmt.eur(s.bankOut))+
+      this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0));
+    this.charts.draw('cBankFlow','bar',{labels:L,datasets:[{label:'Eingänge',data:inn,backgroundColor:PALETTE[1]},{label:'Ausgänge',data:out.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    this.charts.draw('cBankBal','line',{labels:L,datasets:[{label:'Kumuliert',data:an.cumulative(inn.map((v,i)=>v-out[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});
+    const payees=an.groupSum(t=>t.kind==='bankOut',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    const senders=an.groupSum(t=>t.kind==='bankIn',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    this.charts.draw('cPayees','bar',{labels:payees.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:payees.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
+    this.charts.draw('cSenders','bar',{labels:senders.map(x=>x[0].slice(0,26)),datasets:[{label:'Eingänge',data:senders.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
+  }
+
+  /** Bestand, Import-Protokoll (mit Rückgängig-Knopf je Import) */
+  renderData(){
+    const n=this.all.length;
+    this.$('dataInfo').innerHTML=n?`<b>${Fmt.num(n,0)}</b> Transaktionen gespeichert (${Fmt.date(this.all[0].date)} – ${Fmt.date(this.all[n-1].date)})`:'Noch keine Daten gespeichert.';
+    const log=this.account.log;
+    this.$('importLog').innerHTML=log.length?'<table><thead><tr><th>Zeitpunkt</th><th>Datei</th><th>Art</th><th class="r">Neu</th><th class="r">Übersprungen</th><th>Hinweise</th><th></th></tr></thead><tbody>'+
+      log.slice(0,200).map(l=>`<tr><td>${Fmt.esc(l.when)}</td><td>${Fmt.esc(l.name)}</td><td>${Fmt.esc(l.type||l.kind)}</td><td class="r pos">${Fmt.num(l.added||0,0)}</td><td class="r">${Fmt.num(l.skipped||0,0)}</td><td class="wrap">${Fmt.esc((l.warnings||[]).join(' · '))}</td><td><button data-undo="${Fmt.esc(l.id)}">rückgängig</button></td></tr>`).join('')+'</tbody></table>'
+      :'<span class="muted">Noch keine Importe.</span>';
+  }
+
+  /* ---------- Export ---------- */
+  exportCsv(){
+    if(!this.all.length) return;
+    const cols=Object.keys(this.all[0].raw);
+    const csv=[cols.map(csvCell).join(','),...this.all.map(t=>cols.map(c=>csvCell(t.raw[c])).join(','))].join('\n');
+    download('transaktionen.csv',csv,'text/csv');
+  }
+}

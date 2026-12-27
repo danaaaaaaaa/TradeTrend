@@ -1,0 +1,160 @@
+/** HTML-Gerüst der Konto-Ansicht (statisch, enthält keine Nutzerdaten) */
+export const VIEW_HTML = `<header>
+  <button id="btnBack" title="Zur Kontenübersicht">← Konten</button>
+  <h1 id="accTitle"></h1>
+  <select id="period" title="Zeitraum"></select>
+  <button class="primary" id="btnUpload">CSV hochladen</button>
+  <button class="primary" id="btnPdf">PDF-Import</button>
+  <button id="btnTheme" title="Hell/Dunkel">🌓</button>
+  <button id="btnLock" title="App sperren">🔒</button>
+</header>
+<nav id="tabs">
+  <button data-tab="overview" class="active">Übersicht</button>
+  <button data-tab="depot">Depot</button>
+  <button data-tab="income">Erträge</button>
+  <button data-tab="tax">Freibetrag-Rechner</button>
+  <button data-tab="bank" id="tabBank">Konto</button>
+  <button data-tab="spend">Ausgaben &amp; Kosten</button>
+  <button data-tab="tx">Transaktionen</button>
+  <button data-tab="data">Daten</button>
+</nav>
+
+<main>
+  <div id="empty" class="card" hidden>
+    <h2>Willkommen 👋</h2>
+    <p class="muted">Lade eine CSV-Datei oder PDF-Dokumente (Abrechnungen, Kontoauszüge) hoch, um die Auswertung zu starten.<br>Spätere Importe ergänzen nur neue Transaktionen – nichts wird doppelt gespeichert.</p>
+    <button class="primary" id="btnUpload2">CSV auswählen</button> <button id="btnPdf2">PDFs auswählen</button>
+  </div>
+
+  <!-- Übersicht -->
+  <section class="tab active" id="tab-overview">
+    <div class="grid kpis big" id="kpiNow"></div>
+    <div class="grid kpis" id="kpiOverview"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Kumulierte Netto-Einzahlungen &amp; Netto-Investition</h3><div class="chart"><canvas id="cCum"></canvas></div></div>
+      <div class="card"><h3>Ein- &amp; Auszahlungen pro Monat</h3><div class="chart"><canvas id="cFlow"></canvas></div></div>
+      <div class="card"><h3>Umsatz nach Transaktionstyp (Volumen)</h3><div class="chart"><canvas id="cTypes"></canvas></div></div>
+      <div class="card"><h3>Aktivität: Transaktionen pro Monat</h3><div class="chart"><canvas id="cCount"></canvas></div></div>
+    </div>
+    <div class="card"><h3>Jahresübersicht</h3><div class="tbl-wrap" id="yearTable"></div></div>
+  </section>
+
+  <!-- Depot -->
+  <section class="tab" id="tab-depot">
+    <div class="grid kpis" id="kpiDepot"></div>
+    <div class="grid kpis" id="kpiHist"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Depotwert vs. Einstand (Vergangenheit)</h3><div class="chart"><canvas id="cHistVal"></canvas></div></div>
+      <div class="card"><h3>Unrealisierter Gewinn/Verlust im Zeitverlauf</h3><div class="chart"><canvas id="cHistGain"></canvas></div></div>
+      <div class="card"><h3>Wert je Position (gestapelt)</h3><div class="chart"><canvas id="cHistPos"></canvas></div></div>
+    </div>
+    <p id="histNote" class="note histnote"></p>
+    <div class="grid charts">
+      <div class="card"><h3>Top 10 Positionen (netto investiert)</h3><div class="chart"><canvas id="cTop"></canvas></div></div>
+      <div class="card"><h3>Käufe &amp; Verkäufe pro Monat</h3><div class="chart"><canvas id="cBuySell"></canvas></div></div>
+      <div class="card"><h3>Verteilung nach Anlageklasse (Käufe)</h3><div class="chart"><canvas id="cAsset"></canvas></div></div>
+    </div>
+    <div class="card"><h3>Positionen</h3><div id="posTable"></div></div>
+  </section>
+
+  <!-- Erträge -->
+  <section class="tab" id="tab-income">
+    <div class="grid kpis" id="kpiIncome"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Dividenden &amp; Zinsen pro Monat</h3><div class="chart"><canvas id="cInc"></canvas></div></div>
+      <div class="card"><h3>Kumulierte Erträge</h3><div class="chart"><canvas id="cIncCum"></canvas></div></div>
+      <div class="card"><h3>Top 10 Dividendenzahler</h3><div class="chart"><canvas id="cDivTop"></canvas></div></div>
+    </div>
+  </section>
+
+  <!-- Freibetrag-Rechner -->
+  <section class="tab" id="tab-tax">
+    <div class="card mb">
+      <h3>Einstellungen</h3>
+      <div class="row">
+        <label>Freistellungsauftrag (€)<br><input type="number" id="taxAllowance" min="0" step="1" value="1000"></label>
+        <label>Bereits genutzt (€)<br><input type="number" id="taxUsed" min="0" step="0.01" value="0"></label>
+        <label>Kirchensteuer<br>
+          <select id="taxChurch"><option value="0">keine</option><option value="0.08">8 % (BY, BW)</option><option value="0.09">9 % (übrige)</option></select>
+        </label>
+        <button id="btnUsedEstimate" title="Summe aus Dividenden und Zinsen des laufenden Jahres laut CSV, ohne Teilfreistellung">Genutzt aus CSV schätzen</button>
+      </div>
+      <p id="taxSummary" class="muted small mt"></p>
+      <div id="usedBreakdown" class="tbl-wrap"></div>
+    </div>
+    <div class="card mb">
+      <div class="row between">
+        <h3 class="m0">Positionen: Verkauf bis zum Freibetrag (FIFO)</h3>
+        <div class="row">
+          <span id="priceInfo" class="muted small"></span>
+          <button id="btnReloadPrices">Kurse neu laden</button>
+          <button id="btnIsins" title="Datei für den automatischen Kursabruf (data/isins.txt im Repo)">ISIN-Liste laden</button>
+        </div>
+      </div>
+      <div class="tbl-wrap mt"><table id="taxTable"></table></div>
+      <p class="note m0">
+        Jede Zeile gilt für sich: Verkauft wird nur diese Position, sodass der verbleibende Freibetrag genau ausgeschöpft wird. Die Einstandskosten werden nach FIFO aus der CSV berechnet; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt. Teilfreistellung je Position wählbar (Standard: Aktie 0 %, Fonds 30 %). Kurse lassen sich in der Spalte „Kurs" überschreiben. Gebühren beim Verkauf und die Vorabpauschale bleiben unberücksichtigt. Keine Steuerberatung.
+      </p>
+    </div>
+  </section>
+
+  <!-- Konto (Kontoauszüge aus PDF) -->
+  <section class="tab" id="tab-bank">
+    <div class="grid kpis" id="kpiBank"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Eingänge &amp; Ausgänge pro Monat</h3><div class="chart"><canvas id="cBankFlow"></canvas></div></div>
+      <div class="card"><h3>Kontostand-Verlauf (kumulierte Buchungen)</h3><div class="chart"><canvas id="cBankBal"></canvas></div></div>
+      <div class="card"><h3>Top 10 Empfänger (Ausgaben)</h3><div class="chart"><canvas id="cPayees"></canvas></div></div>
+      <div class="card"><h3>Top 10 Absender (Eingänge)</h3><div class="chart"><canvas id="cSenders"></canvas></div></div>
+    </div>
+  </section>
+
+  <!-- Ausgaben -->
+  <section class="tab" id="tab-spend">
+    <div class="grid kpis" id="kpiSpend"></div>
+    <div class="grid charts">
+      <div class="card"><h3>Kartenzahlungen pro Monat</h3><div class="chart"><canvas id="cCard"></canvas></div></div>
+      <div class="card"><h3>Top 10 Händler</h3><div class="chart"><canvas id="cMerch"></canvas></div></div>
+      <div class="card"><h3>Kartenzahlungen nach Branche (MCC)</h3><div class="chart"><canvas id="cMcc"></canvas></div></div>
+      <div class="card"><h3>Gebühren &amp; Steuern pro Monat</h3><div class="chart"><canvas id="cCost"></canvas></div></div>
+    </div>
+  </section>
+
+  <!-- Transaktionen -->
+  <section class="tab" id="tab-tx">
+    <div class="card">
+      <div class="row mb">
+        <select id="typeFilter"></select>
+      </div>
+      <div id="txTable"></div>
+    </div>
+  </section>
+
+  <!-- Daten -->
+  <section class="tab" id="tab-data">
+    <div class="card mb">
+      <div class="drop" id="drop">CSV-/JSON-Dateien oder PDF-Dokumente hierher ziehen<br><br><button class="primary" id="btnUpload3">CSV/JSON wählen</button> <button class="primary" id="btnPdf3">PDF-Dokumente wählen</button></div>
+      <div id="pdfProgress" class="pdfprog" hidden></div>
+      <p class="muted small m0">Beim Import wird jede Transaktion anhand ihrer <code>transaction_id</code> bzw. eines aus dem PDF abgeleiteten Schlüssels geprüft. Bereits gespeicherte Einträge und bereits importierte PDF-Dateien werden übersprungen. Die Daten liegen nur lokal und verschlüsselt in deinem Browser.</p>
+    </div>
+    <div class="card mb">
+      <h3>Bestand</h3><div id="dataInfo"></div>
+      <div class="row mt">
+        <button id="btnExportCsv">Als CSV exportieren</button>
+        <button id="btnExportJson">Backup (JSON)</button>
+        <button class="danger" id="btnClear">Alle Daten dieses Kontos löschen</button>
+      </div>
+    </div>
+    <div class="card mb">
+      <h3>Cash-Korrektur</h3>
+      <div class="row">
+        <label>Korrektur (€, auch negativ)<br><input type="number" id="cashAdj" step="0.01" value="0"></label>
+      </div>
+      <p class="note m0">Der Cash-Bestand ergibt sich aus der Summe aller Buchungen der CSV (Betrag + Gebühr + Steuer). Weicht er vom Saldo in deiner Banking-App ab, trage hier die Differenz ein.</p>
+    </div>
+    <div class="card"><h3>Import-Protokoll</h3><div class="tbl-wrap" id="importLog"></div></div>
+  </section>
+</main>
+
+<input type="file" id="file" accept=".csv,.json,text/csv,application/json" multiple hidden>
+<input type="file" id="filePdf" accept=".pdf,application/pdf" multiple hidden>`;

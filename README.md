@@ -1,8 +1,12 @@
 # TradeTrend
 
-Depot-Auswertung als reine Browser-App (`index.html`, GitHub Pages).
+Depot-Auswertung als reine Browser-App (GitHub Pages, ES-Module unter `js/`, Bibliotheken lokal unter `vendor/`).
 
-- CSV-Upload mit Duplikatprüfung über `transaction_id`, Daten bleiben lokal im Browser (IndexedDB)
+- **Passwortschutz:** Beim ersten Start wird ein Passwort festgelegt (mind. 10 Zeichen). Alle Konten liegen verschlüsselt im Browser (AES-256-GCM, Schlüssel per PBKDF2-SHA256 mit 600.000 Iterationen). Das Passwort wird nirgends gespeichert und kann **nicht wiederhergestellt** werden. Automatische Sperre nach 10 Minuten Inaktivität, Bremse bei Fehlversuchen, Passwort änderbar.
+- **Mehrere Konten:** Startseite mit Kontenkarten (Gesamtvermögen, Portfolio, Cash), Konten anlegen/umbenennen/löschen, Gesamtansicht „Alle Konten“ (nur Ansicht), verschlüsseltes Backup (Export/Import).
+- **Datenquellen je Konto:** CSV-Upload (Trade-Republic-Export) **oder** PDF-Import. Duplikate werden erkannt (CSV: `transaction_id`; PDF: Datei-Hash und aus dem Inhalt abgeleiteter Schlüssel). Jeder Import ist im Protokoll aufgeführt und lässt sich rückgängig machen.
+- **PDF-Import:** Mehrfachauswahl (ca. 200 Dokumente), Textebene per pdf.js, bei Scans/Bildern OCR (Tesseract, lokal). Erkannt werden Sammelabrechnungen/Sparpläne, Wertpapierabrechnungen, Ertragsabrechnungen und Kontoauszüge (mit Summenprüfung Anfangs-/Endsaldo). Nicht Erkanntes wird gemeldet, nicht still ignoriert. Nur Sammelabrechnungen sind mit einem echten Beispiel getestet, die übrigen Formate sind allgemeine Heuristiken – Warnungen im Import-Protokoll beachten.
+- Alles läuft lokal: strikte Content-Security-Policy (keine Fremdserver, keine Inline-Skripte/-Styles), Daten verlassen den Browser nicht.
 - Auswertungen mit Diagrammen: Übersicht, Depot, Erträge, Ausgaben & Kosten, Transaktionen
 - **Depotverlauf (nur Vergangenheit):** Depotwert vs. Einstand, unrealisierter Gewinn und Wert je Position im Zeitverlauf (Reiter „Depot“)
 - **Freibetrag-Rechner:** Je Position wird berechnet, wie viel (FIFO) verkauft werden muss, um den Freistellungsauftrag auszuschöpfen – inkl. Abgeltungsteuer, Soli, Kirchensteuer und Teilfreistellung
@@ -23,3 +27,11 @@ Fehlende Kurse lassen sich im Rechner manuell eintragen.
 
 Die Steuerberechnung ist eine Näherung (FIFO aus der CSV, keine Kapitalmaßnahmen, keine Gebühren,
 keine Vorabpauschale) und keine Steuerberatung.
+
+## Sicherheit
+
+- Strikte CSP (Meta-Tag + Service Worker `sw.js` für alle Dateien inkl. Worker), `nosniff`, `no-referrer`, kein Framing.
+- Alle Bibliotheken liegen unter `vendor/` (Prüfsummen in `vendor/SHA256SUMS`, Quellen in `vendor/README.md`); kein CDN.
+- Ausgaben werden HTML-escaped, CSV-Export schützt vor Formel-Injection, Dateigrößen und Backup-Struktur werden geprüft.
+- **Das Repository ist öffentlich:** `data/isins.txt`, `data/prices.json` und `data/history.json` zeigen, welche Wertpapiere du hältst. Wer das nicht möchte, nutzt ein privates Repository oder trägt Kurse manuell ein.
+- Tests: `node tests/parse.test.mjs` (PDF-Auswertung).

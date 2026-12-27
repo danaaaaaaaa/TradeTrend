@@ -1,0 +1,146 @@
+import { Fmt } from '../util.js';
+
+/** Auswertungen über eine Transaktionsliste */
+export class Analytics {
+  /** Ordnet einer Transaktion eine fachliche Art zu */
+  static kind(t){
+    const ty=(t.type||'').toUpperCase();
+    if(ty.includes('INBOUND')) return 'deposit';
+    if(ty.includes('OUTBOUND')) return 'withdrawal';
+    if(ty==='BUY') return 'buy';
+    if(ty==='SELL') return 'sell';
+    if(ty.includes('DIVIDEND')||ty==='DISTRIBUTION') return 'dividend'; // DISTRIBUTION = Fondsausschüttung
+    if(ty.includes('INTEREST')) return 'interest';
+    if(ty.includes('CARD')) return 'card';
+    if(ty==='BANK_IN') return 'bankIn';   // Kontoauszug: Gutschrift
+    if(ty==='BANK_OUT') return 'bankOut'; // Kontoauszug: Belastung
+    return 'other';
+  }
+  /** Betrag der Transaktion als positive "Menge" je Art */
+  static value(t){
+    switch(t.kind){
+      case 'deposit': case 'withdrawal': case 'buy': case 'sell': case 'bankIn': case 'bankOut': return Math.abs(t.amount);
+      case 'card': return -t.amount;           // Ausgaben positiv, Erstattungen negativ
+      default: return t.amount;
+    }
+  }
+  constructor(tx){
+    this.tx = tx;
+    this.tx.forEach(t=>{ t.kind = Analytics.kind(t); });
+  }
+  summary(){
+    const s={count:this.tx.length,deposit:0,withdrawal:0,buy:0,sell:0,dividend:0,interest:0,card:0,bankIn:0,bankOut:0,fees:0,taxes:0,first:null,last:null};
+    for(const t of this.tx){
+      if(t.kind!=='other') s[t.kind]+=Analytics.value(t);
+      s.fees+=Math.abs(t.fee); s.taxes+=Math.abs(t.tax);
+      if(!s.first||t.date<s.first) s.first=t.date;
+      if(!s.last||t.date>s.last) s.last=t.date;
+    }
+    s.net=s.deposit-s.withdrawal; s.income=s.dividend+s.interest; s.netInvested=s.buy-s.sell;
+    return s;
+  }
+  /** Lückenlose Monatsliste vom ersten bis zum letzten Eintrag */
+  months(){
+    if(!this.tx.length) return [];
+    const ms=this.tx.map(t=>t.month).sort();
+    let [y,m]=ms[0].split('-').map(Number); const end=ms[ms.length-1], out=[];
+    while(true){ const k=`${y}-${String(m).padStart(2,'0')}`; out.push(k); if(k>=end) break; if(++m>12){m=1;y++;} }
+    return out;
+  }
+  /** Monatsreihe: Summe von fn(t) über alle t mit pred(t) */
+  series(pred,fn){
+    const ms=this.months(), idx=new Map(ms.map((m,i)=>[m,i])), vals=ms.map(()=>0);
+    this.tx.forEach(t=>{ if(pred(t)) vals[idx.get(t.month)]+=fn(t); });
+    return vals;
+  }
+  kindSeries(kind){ return this.series(t=>t.kind===kind,Analytics.value); }
+  cumulative(arr){ let s=0; return arr.map(v=>s+=v); }
+  /** Gruppiert nach Schlüssel und summiert, absteigend sortiert */
+  groupSum(pred,keyFn,valFn){
+    const m=new Map();
+    this.tx.forEach(t=>{ if(pred(t)){ const k=keyFn(t); m.set(k,(m.get(k)||0)+valFn(t)); } });
+    return [...m.entries()].sort((a,b)=>b[1]-a[1]);
+  }
+  /** Positionen aus Käufen, Verkäufen und Dividenden */
+  positions(){
+    const map=new Map();
+    for(const t of this.tx){
+      if(!['buy','sell','dividend'].includes(t.kind)) continue;
+      const k=t.symbol||t.name; if(!k) continue;
+      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,buyAmt:0,sellAmt:0,dividends:0});
+      const p=map.get(k);
+      if(t.kind==='buy'){ p.buyShares+=Math.abs(t.shares); p.buyAmt+=Math.abs(t.amount); if(t.assetClass) p.assetClass=t.assetClass; }
+      else if(t.kind==='sell'){ p.sellShares+=Math.abs(t.shares); p.sellAmt+=Math.abs(t.amount); }
+      else p.dividends+=t.amount;
+    }
+    return [...map.values()].map(p=>({...p,
+      shares:p.buyShares-p.sellShares,
+      avgBuy:p.buyShares?p.buyAmt/p.buyShares:0,
+      netInvested:p.buyAmt-p.sellAmt,
+      open:(p.buyShares-p.sellShares)>1e-6}));
+  }
+  /** FIFO-Lots je Position: offene Restbestände mit Einstandskurs je Stück (tx muss zeitlich sortiert sein) */
+  lots(){
+    const map=new Map();
+    for(const t of this.tx){
+      if(t.kind!=='buy'&&t.kind!=='sell') continue;
+      const k=t.symbol||t.name, sh=Math.abs(t.shares);
+      if(!k||!sh) continue;
+      if(!map.has(k)) map.set(k,[]);
+      const q=map.get(k);
+      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      let rest=sh; // Verkauf: älteste Lots zuerst abbauen
+      while(rest>1e-9&&q.length){
+        const take=Math.min(q[0].shares,rest);
+        q[0].shares-=take; rest-=take;
+        if(q[0].shares<=1e-9) q.shift();
+      }
+    }
+    return map;
+  }
+  /**
+   * Realisierte Gewinne/Verluste je Verkauf nach FIFO (ohne Gebühren): [{key,name,date,year,proceeds,cost,gain,assetClass,incomplete}]
+   * incomplete=true: Der Verkauf übersteigt die Käufe in der CSV (Historie unvollständig) – Einstand dann zu niedrig.
+   */
+  realized(){
+    const lots=new Map(), out=[];
+    for(const t of this.tx){
+      if(t.kind!=='buy'&&t.kind!=='sell') continue;
+      const k=t.symbol||t.name, sh=Math.abs(t.shares);
+      if(!k||!sh) continue;
+      if(!lots.has(k)) lots.set(k,[]);
+      const q=lots.get(k);
+      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      let rest=sh, cost=0;
+      while(rest>1e-9&&q.length){
+        const take=Math.min(q[0].shares,rest);
+        cost+=take*q[0].cost; q[0].shares-=take; rest-=take;
+        if(q[0].shares<=1e-9) q.shift();
+      }
+      const proceeds=Math.abs(t.amount)-Math.abs(t.fee); // Verkaufsgebühr mindert den Erlös
+      out.push({key:k,name:t.name||k,date:t.date,year:t.year,proceeds,cost,gain:proceeds-cost,assetClass:t.assetClass,incomplete:rest>1e-6});
+    }
+    return out;
+  }
+  /** Letzter eigener Handelskurs je Position (tx muss zeitlich sortiert sein) */
+  lastTradePrices(){
+    const map=new Map();
+    for(const t of this.tx){
+      if((t.kind!=='buy'&&t.kind!=='sell')||!t.shares) continue;
+      const k=t.symbol||t.name; if(k) map.set(k,Math.abs(t.amount)/Math.abs(t.shares));
+    }
+    return map;
+  }
+  /** Kennzahlen je Jahr */
+  yearly(){
+    const m=new Map();
+    for(const t of this.tx){
+      if(!m.has(t.year)) m.set(t.year,{year:t.year,deposit:0,withdrawal:0,buy:0,sell:0,income:0,fees:0,taxes:0});
+      const y=m.get(t.year), v=Analytics.value(t);
+      if(['deposit','withdrawal','buy','sell'].includes(t.kind)) y[t.kind]+=v;
+      if(t.kind==='dividend'||t.kind==='interest') y.income+=v;
+      y.fees+=Math.abs(t.fee); y.taxes+=Math.abs(t.tax);
+    }
+    return [...m.values()].sort((a,b)=>a.year.localeCompare(b.year));
+  }
+}
