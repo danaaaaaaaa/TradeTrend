@@ -81,28 +81,21 @@ export class AccountView {
     });
     if(this.readonly){
       // Gesamtansicht: nur lesen – Import, Rechner und Datenverwaltung gehören zu den einzelnen Konten
-      ['btnUpload','btnPdf'].forEach(id=>this.$(id).hidden=true);
+      this.$('btnUpload').hidden=true;
       this.host.querySelectorAll('[data-tab=tax],[data-tab=data]').forEach(b=>b.hidden=true);
       this.host.querySelectorAll('.dz').forEach(z=>z.hidden=true);
       return;
     }
-    const pickCsv=()=>this.$('file').click(), pickPdf=()=>this.$('filePdf').click();
-    this.$('btnUpload').onclick=pickCsv; this.$('btnPdf').onclick=pickPdf;
-    this.$('file').onchange=e=>{ this.handleCsv([...e.target.files]); e.target.value=''; };
-    this.$('filePdf').onchange=e=>{ this.handlePdf([...e.target.files]); e.target.value=''; };
-    // Ablagefelder: Klick/Enter öffnet die Dateiauswahl, Ablegen startet den Import
+    const pick=()=>this.$('file').click();
+    this.$('btnUpload').onclick=pick;
+    this.$('file').onchange=e=>{ this.handleFiles([...e.target.files]); e.target.value=''; };
+    // Ablagefeld: Klick/Enter öffnet die Dateiauswahl, Ablegen startet den Import
     this.host.querySelectorAll('.dz').forEach(z=>{
-      const pdf=z.dataset.kind==='pdf';
-      z.onclick=pdf?pickPdf:pickCsv;
-      z.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); z.click(); } };
+      z.onclick=pick;
+      z.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); pick(); } };
       z.ondragover=e=>{ e.preventDefault(); z.classList.add('over'); };
       z.ondragleave=()=>z.classList.remove('over');
-      z.ondrop=async e=>{
-        e.preventDefault(); e.stopPropagation(); z.classList.remove('over');
-        const fs=await filesFromDrop(e), isPdf=f=>/\.pdf$/i.test(f.name);
-        // Dateien in das jeweils passende Verfahren leiten, egal in welches Feld sie fallen
-        this.handleCsv(fs.filter(f=>!isPdf(f))); this.handlePdf(fs.filter(isPdf));
-      };
+      z.ondrop=async e=>{ e.preventDefault(); e.stopPropagation(); z.classList.remove('over'); this.handleFiles(await filesFromDrop(e)); };
     });
     // Außerhalb der Felder: Browser soll abgelegte Dateien nicht selbst öffnen
     this.host.addEventListener('dragover',e=>e.preventDefault());
@@ -154,6 +147,20 @@ export class AccountView {
     Object.assign(logEntry,{added,skipped:items.length-added});
     this.account.log.unshift(logEntry); this.account.log=this.account.log.slice(0,500);
     return logEntry;
+  }
+
+  /** Erkennt die Dateiart (PDF per Dateikopf, JSON/CSV per Endung und Inhalt) und startet den passenden Import */
+  async handleFiles(files){
+    const pdf=[], data=[], other=[];
+    for(const f of files){
+      const head=new TextDecoder().decode(await f.slice(0,8).arrayBuffer());
+      if(head.startsWith('%PDF-')) pdf.push(f);
+      else if(/\.(csv|json|txt)$/i.test(f.name)||/^[\[{\uFEFF]|^datetime|^"?date/i.test(head)) data.push(f);
+      else other.push(f.name);
+    }
+    if(other.length) toast(`Nicht unterstützt (übersprungen): ${other.slice(0,5).join(', ')}${other.length>5?' …':''}`);
+    if(data.length) await this.handleCsv(data);
+    if(pdf.length) await this.handlePdf(pdf);
   }
 
   async handleCsv(files){
@@ -226,7 +233,8 @@ export class AccountView {
   render(){
     const has=this.all.length>0;
     this.$('empty').hidden=has;
-    this.host.querySelectorAll('.tab').forEach(t=>t.classList.toggle('invisible',!has&&t.id!=='tab-data'));
+    // ohne Daten: nur die Willkommen-Karte mit dem Ablagefeld (keine leeren Reiter, kein zweites Feld)
+    this.$('tabs').hidden=!has; this.host.querySelectorAll('.tab').forEach(t=>t.hidden=!has);
     this.view=this.filtered(); this.an=new Analytics(this.view);
     this.$('tabBank').hidden=!this.all.some(t=>t.kind==='bankIn'||t.kind==='bankOut');
     if(!this.readonly) this.renderData();

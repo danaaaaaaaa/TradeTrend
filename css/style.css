@@ -79,12 +79,11 @@ td.r,th.r{text-align:right}
 #toast.show{opacity:1;transform:translateX(-50%)}
 
 /* Ablagefelder für Drag & Drop */
-.dzs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;text-align:left}
+.dzs{display:grid;gap:16px;text-align:left;max-width:760px;margin-left:auto;margin-right:auto}
 .dz{border:2px dashed color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:16px;padding:30px 24px;text-align:center;cursor:pointer;
   background:linear-gradient(180deg,var(--accent-soft),transparent);transition:border-color .15s,background .15s,transform .15s}
 .dz:hover{border-color:var(--accent)}
 .dz.over{border-color:var(--accent);background:var(--accent-soft);transform:scale(1.01)}
-.dz[data-kind=pdf]{border-width:2px}
 .dz-title{font-size:17px;font-weight:650;margin-bottom:6px}
 .dz-sub{color:var(--muted);font-size:13.5px}
 .dz-tags{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:14px}
