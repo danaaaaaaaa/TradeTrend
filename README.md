@@ -52,3 +52,4 @@ keine Vorabpauschale) und keine Steuerberatung.
 
 - Der Bereich **Filter** (über den Reitern) kombiniert Zeitraum (von/bis), Richtung, Betragsspanne, Text (Komma = ODER, `-` schließt aus), Kategorien und Buchungsarten. Der Zeitraum gilt immer zusätzlich; die übrigen Bedingungen lassen sich mit **UND** oder **ODER** verknüpfen. Der Filter wirkt auf alle Reiter außer der Positionstabelle im Depot.
 - Im Reiter Konto zeigen Kuchendiagramme den Anteil der größten Empfänger (Ausgaben) und Absender (Eingänge).
+- **Gespeicherte Suchen**: Der aktuelle Filter (inkl. Zeitraum-Auswahl) lässt sich unter einem Namen in einem von 12 Plätzen speichern, über die Auswahlliste wieder laden und löschen. Gleicher Name überschreibt den Platz. Die Suchen gehören zum Konto und liegen verschlüsselt im Tresor (auch im Backup).

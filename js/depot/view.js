@@ -86,6 +86,10 @@ export class AccountView {
       ['fFrom','fTo','fMin','fMax','fText'].forEach(id=>this.$(id).value=''); this.$('fDir').value='all'; this.$('fMode').value='and';
       [...this.$('fCats').options,...this.$('fTypes').options].forEach(o=>o.selected=false); this.render();
     };
+    // Gespeicherte Suchen (Slots): Auswahl lädt den Filter, Speichern legt/aktualisiert einen Slot
+    this.$('fSlots').onchange=()=>this.loadSlot(this.$('fSlots').value);
+    this.$('fSave').onclick=()=>this.saveSlot();
+    this.$('fDel').onclick=()=>this.deleteSlot();
     this.$('recDir').onchange=()=>this.renderRecurring();
     this.$('bankDir').onchange=()=>this.renderBank();
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
@@ -291,6 +295,48 @@ export class AccountView {
     return r.filter(t=>f.matches(t,ctx));
   }
 
+  /** Rohwerte aller Filterfelder (zum Speichern) */
+  filterState(){
+    const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
+    return {period:this.$('period').value,from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.$('fDir').value,min:this.$('fMin').value,max:this.$('fMax').value,
+      text:this.$('fText').value,mode:this.$('fMode').value,cats:sel('fCats'),types:sel('fTypes')};
+  }
+
+  /** Felder aus gespeichertem Zustand setzen und neu rendern */
+  applyFilterState(s){
+    const set=(id,v)=>{ this.$(id).value=v??''; };
+    if([...this.$('period').options].some(o=>o.value===s.period)) set('period',s.period);
+    set('fFrom',s.from); set('fTo',s.to); set('fDir',s.dir||'all'); set('fMin',s.min); set('fMax',s.max); set('fText',s.text); set('fMode',s.mode||'and');
+    const mark=(id,vals)=>[...this.$(id).options].forEach(o=>{ o.selected=(vals||[]).includes(o.value); });
+    mark('fCats',s.cats); mark('fTypes',s.types); this.render();
+  }
+
+  /** Slots (max. 12) in der Auswahlliste anzeigen */
+  buildSlots(){
+    const list=this.account.cfg.savedFilters||[], keep=this.$('fSlots').value;
+    this.$('fSlots').innerHTML='<option value="">Gespeicherte Suchen ('+list.length+'/12)</option>'+list.map(s=>`<option value="${Fmt.esc(s.id)}">${Fmt.esc(s.name)}</option>`).join('');
+    if(list.some(s=>s.id===keep)) this.$('fSlots').value=keep;
+    this.$('fDel').disabled=this.readonly||!this.$('fSlots').value; this.$('fSave').disabled=this.readonly;
+  }
+  loadSlot(id){
+    const s=(this.account.cfg.savedFilters||[]).find(x=>x.id===id);
+    if(s){ this.$('fName').value=s.name; this.applyFilterState(s.state); } this.buildSlots();
+  }
+  saveSlot(){
+    if(this.readonly) return;
+    const name=this.$('fName').value.trim().slice(0,40); if(!name) return toast('Bitte einen Namen für die Suche eingeben');
+    const list=(this.account.cfg.savedFilters||=[]);
+    let s=list.find(x=>x.name.toLowerCase()===name.toLowerCase());
+    if(!s){ if(list.length>=12) return toast('Alle 12 Plätze sind belegt – bitte zuerst eine Suche löschen'); s={id:'f'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name}; list.push(s); }
+    s.name=name; s.state=this.filterState(); this.persist(); this.buildSlots(); this.$('fSlots').value=s.id; this.$('fDel').disabled=false;
+    toast(`Suche „${name}“ gespeichert`);
+  }
+  deleteSlot(){
+    const id=this.$('fSlots').value; if(!id||this.readonly) return;
+    const cfg=this.account.cfg; cfg.savedFilters=(cfg.savedFilters||[]).filter(x=>x.id!==id);
+    this.persist(); this.$('fName').value=''; this.buildSlots();
+  }
+
   /** Werte der Filterfelder einlesen */
   readFilter(){
     const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
@@ -302,6 +348,7 @@ export class AccountView {
   buildFilterLists(){
     const fill=(id,vals,label)=>{ const s=this.$(id), keep=new Set([...s.selectedOptions].map(o=>o.value));
       s.innerHTML=vals.map(v=>`<option value="${Fmt.esc(v)}"${keep.has(v)?' selected':''}>${Fmt.esc(label(v))}</option>`).join(''); };
+    this.buildSlots();
     fill('fCats',this.cats(),x=>x);
     fill('fTypes',[...new Set(this.all.map(t=>t.type))].sort(),x=>Fmt.label(x));
   }

@@ -42,7 +42,10 @@ export const VIEW_HTML = `<header>
       <label>Verknüpfung<select id="fMode"><option value="and">UND – alle gesetzten Bedingungen</option><option value="or">ODER – mindestens eine</option></select></label>
     </div>
     <p class="note">Der Zeitraum (oben und von/bis) gilt immer zusätzlich. Text: Begriffe mit Komma trennen (ODER), „-“ davor schließt aus. Mehrfachauswahl mit Strg/Cmd-Klick.</p>
-    <button id="fReset">Filter zurücksetzen</button>
+    <div class="row bulk"><button id="fReset">Filter zurücksetzen</button>
+      <select id="fSlots" title="Gespeicherte Filter"></select>
+      <input type="text" id="fName" maxlength="40" placeholder="Name der Suche">
+      <button id="fSave">Speichern</button><button id="fDel">Löschen</button></div>
   </details>
   <div id="empty" class="card" hidden>
     <h2>Willkommen</h2>
