@@ -7,6 +7,8 @@ Depot-Auswertung als reine Browser-App (GitHub Pages, ES-Module unter `js/`, Bib
 - **Datenquellen je Konto:** Ein gemeinsames Ablagefeld (Drag & Drop oder Klick): PDF, CSV und JSON-Backup werden automatisch erkannt. Duplikate werden erkannt (CSV: `transaction_id`; PDF: Datei-Hash und aus dem Inhalt abgeleiteter Schlüssel). Jeder Import ist im Protokoll aufgeführt und lässt sich rückgängig machen.
 - **PDF-Import:** Mehrfachauswahl (ca. 200 Dokumente), Textebene per pdf.js, bei Scans/Bildern OCR (Tesseract, lokal). Erkannt werden Sammelabrechnungen/Sparpläne, Wertpapierabrechnungen, Ertragsabrechnungen und Kontoauszüge (auch mehrzeilige Buchungen wie bei C24; mit Summenprüfung Anfangs-/Endsaldo, fehlende Vorzeichen aus dem OCR werden darüber korrigiert). Nicht Erkanntes wird gemeldet, nicht still ignoriert. Nur Sammelabrechnungen sind mit einem echten Beispiel getestet, die übrigen Formate sind allgemeine Heuristiken – Warnungen im Import-Protokoll beachten.
 - **Girokonten:** Kontoauszugs-Buchungen werden Zahlungsempfängern/-absendern zugeordnet (z. B. „REWE Richrath SM G“ → „REWE“) und automatisch kategorisiert. Im Reiter „Konto“ lässt sich die Kategorie je Empfänger ändern (bleibt gespeichert). Umbuchungen zwischen eigenen Konten/Sparfächern werden aus Einnahmen/Ausgaben herausgerechnet.
+- **Wiederkehrende Zahlungen:** Erkennt Verträge, Abos, Gehalt und Daueraufträge (monatlich, vierteljährlich, jährlich), zeigt feste Ein- und Ausgänge getrennt oder zusammen, eine Monatsmatrix der letzten 12 Monate und Auffälligkeiten (ausgefallene Zahlungen, vermutlich beendete Verträge, geänderte Beträge). Monate ohne hochgeladene Auszüge zählen nicht als Ausfall.
+- **Passende Reiter:** Die App erkennt, ob ein Konto Depot, Girokonto oder beides ist, und blendet nicht passende oder leere Reiter aus.
 - Alles läuft lokal: strikte Content-Security-Policy (keine Fremdserver, keine Inline-Skripte/-Styles), Daten verlassen den Browser nicht.
 - Auswertungen mit Diagrammen: Übersicht, Depot, Erträge, Ausgaben & Kosten, Transaktionen
 - **Depotverlauf (nur Vergangenheit):** Depotwert vs. Einstand, unrealisierter Gewinn und Wert je Position im Zeitverlauf (Reiter „Depot“)
@@ -35,4 +37,4 @@ keine Vorabpauschale) und keine Steuerberatung.
 - Alle Bibliotheken liegen unter `vendor/` (Prüfsummen in `vendor/SHA256SUMS`, Quellen in `vendor/README.md`); kein CDN.
 - Ausgaben werden HTML-escaped, CSV-Export schützt vor Formel-Injection, Dateigrößen und Backup-Struktur werden geprüft.
 - **Das Repository ist öffentlich:** `data/isins.txt`, `data/prices.json` und `data/history.json` zeigen, welche Wertpapiere du hältst. Wer das nicht möchte, nutzt ein privates Repository oder trägt Kurse manuell ein.
-- Tests: `node tests/parse.test.mjs` (PDF-Auswertung).
+- Tests: `node tests/parse.test.mjs` (PDF-Auswertung), `node tests/recurring.test.mjs` (wiederkehrende Zahlungen).

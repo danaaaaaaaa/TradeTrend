@@ -6,6 +6,8 @@ import { DataTable } from './table.js';
 import { DepotHistory } from './history.js';
 import { TaxCalculator, VorabCalculator } from './tax.js';
 import { Categorizer } from './categorize.js';
+import { AccountProfile } from './profile.js';
+import { Recurring } from './recurring.js';
 import { accountSummary } from './summary.js';
 import { VIEW_HTML } from './template.js';
 
@@ -68,11 +70,10 @@ export class AccountView {
     this.$('period').onchange=()=>this.render();
     this.$('typeFilter').onchange=()=>this.renderTxTable();
     this.$('tabs').onclick=e=>{
-      const b=e.target.closest('button'); if(!b) return;
-      this.host.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x===b));
-      this.host.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));
-      setTimeout(()=>this.charts.resizeAll(),30);
+      const b=e.target.closest('button'); if(b) this.showTab(b.dataset.tab);
     };
+    this.$('recDir').onchange=()=>this.renderRecurring();
+    this.$('bankDir').onchange=()=>this.renderBank();
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
     // Kategorie eines Empfängers/Absenders ändern
     this.$('payeeTable').addEventListener('change',e=>{
@@ -229,6 +230,25 @@ export class AccountView {
     return this.all.filter(t=>t.year===p);
   }
 
+  /** Reiter anzeigen */
+  showTab(name){
+    this.host.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x.dataset.tab===name));
+    this.host.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+name));
+    setTimeout(()=>this.charts.resizeAll(),30);
+  }
+
+  /** Nur Reiter zeigen, die zu den Daten passen (Girokonto: kein Depot usw.); ist der aktive Reiter weg, wird der erste sichtbare geöffnet */
+  applyTabs(){
+    this.profile=new AccountProfile(this.all);
+    this.rec=Recurring.detect(this.all,this.account.cfg.catMap||{});
+    const vis=this.profile.tabs(this.rec.series.length);
+    if(this.readonly){ vis.tax=false; vis.data=false; }
+    this.vis=vis;
+    this.host.querySelectorAll('#tabs button').forEach(b=>{ b.hidden=!vis[b.dataset.tab]; });
+    const active=this.host.querySelector('#tabs button.active');
+    if(!active||active.hidden){ const first=[...this.host.querySelectorAll('#tabs button')].find(b=>!b.hidden); if(first) this.showTab(first.dataset.tab); }
+  }
+
   /* ---------- Rendering ---------- */
   render(){
     const has=this.all.length>0;
@@ -236,11 +256,18 @@ export class AccountView {
     // ohne Daten: nur die Willkommen-Karte mit dem Ablagefeld (keine leeren Reiter, kein zweites Feld)
     this.$('tabs').hidden=!has; this.host.querySelectorAll('.tab').forEach(t=>t.hidden=!has);
     this.view=this.filtered(); this.an=new Analytics(this.view);
-    this.$('tabBank').hidden=!this.all.some(t=>t.kind==='bankIn'||t.kind==='bankOut');
+    this.applyTabs();
     if(!this.readonly) this.renderData();
     if(!has) return;
-    this.renderNow(); this.renderOverview(); this.renderDepot(); this.renderIncome(); this.renderBank(); this.renderSpend(); this.renderTxTable();
-    if(!this.readonly) this.renderTax();
+    const vis=this.vis;
+    if(vis.overview){ this.renderNow(); this.renderOverview(); }
+    if(vis.depot) this.renderDepot();
+    if(vis.income) this.renderIncome();
+    if(vis.bank) this.renderBank();
+    if(vis.recurring) this.renderRecurring();
+    if(vis.spend) this.renderSpend();
+    this.renderTxTable();
+    if(!this.readonly&&vis.tax) this.renderTax();
   }
 
   /** Marktwert und Einstand der offenen Positionen, Cash, Gesamtvermögen */
@@ -514,11 +541,52 @@ export class AccountView {
     this.charts.draw('cCats','bar',{labels:cats.map(x=>x[0]),datasets:[{label:'Ausgaben',data:cats.map(x=>x[1]),backgroundColor:PALETTE[2]}]},{horizontal:1});
     // Tabelle: alle Empfänger/Absender mit änderbarer Kategorie (gilt für alle Buchungen dieses Namens)
     const by=new Map();
-    for(const t of bank){ const k=payee(t), e=by.get(k)||{n:0,sum:0,cat:cat(t)}; e.n++; e.sum+=t.amount; by.set(k,e); }
+    const dir=this.$('bankDir').value;
+    for(const t of bank){ if(dir==='in'&&t.amount<=0||dir==='out'&&t.amount>=0) continue; const k=payee(t), e=by.get(k)||{n:0,sum:0,cat:cat(t)}; e.n++; e.sum+=t.amount; by.set(k,e); }
     const rows=[...by].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum)).slice(0,300);
     const opts=c=>Categorizer.CATEGORIES.map(x=>`<option${x===c?' selected':''}>${Fmt.esc(x)}</option>`).join('');
     this.$('payeeTable').innerHTML='<table><thead><tr><th>Empfänger / Absender</th><th>Kategorie</th><th class="r">Buchungen</th><th class="r">Summe</th></tr></thead><tbody>'+
       rows.map(([k,e])=>`<tr><td>${Fmt.esc(k)}</td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(e.cat)}</select></td><td class="r">${e.n}</td><td class="r ${Fmt.cls(e.sum)}">${Fmt.eur(e.sum)}</td></tr>`).join('')+'</tbody></table>';
+  }
+
+  /* ---------- Wiederkehrende Zahlungen: Verträge, Abos, Gehalt, Ausfälle ---------- */
+  renderRecurring(){
+    const dir=this.$('recDir').value, all=this.rec.series;
+    const list=all.filter(r=>dir==='all'||r.dir===dir);
+    const fixed=list.filter(r=>!r.internal&&r.status==='aktiv');
+    const sum=d=>fixed.filter(r=>r.dir===d).reduce((x,r)=>x+r.monthly,0);
+    const issues=list.filter(r=>r.status!=='aktiv'||r.missing.length||r.changed);
+    this.$('kpiRec').innerHTML=this.kpi('Feste Eingänge / Monat',Fmt.eur(sum('in')),`${fixed.filter(r=>r.dir==='in').length} aktive Zahlungen`,'pos')+
+      this.kpi('Feste Ausgaben / Monat',Fmt.eur(sum('out')),`${fixed.filter(r=>r.dir==='out').length} aktive Verträge und Abos`)+
+      this.kpi('Frei verfügbar / Monat',Fmt.eur(sum('in')-sum('out')),'feste Eingänge minus feste Ausgaben',Fmt.cls(sum('in')-sum('out')))+
+      this.kpi('Auffälligkeiten',String(issues.length),issues.length?'siehe Liste unten':'alles regelmäßig',issues.length?'neg':'');
+    const st=r=>`<span class="badge ${r.status==='aktiv'?'ok':'bad'}">${Fmt.esc(r.status)}</span>`;
+    this.$('recTable').innerHTML=list.length?'<table><thead><tr><th>Name</th><th>Kategorie</th><th>Art</th><th>Rhythmus</th><th class="r">Betrag</th><th class="r">Pro Monat</th><th>Zuletzt</th><th>Nächste erwartet</th><th>Status</th></tr></thead><tbody>'+
+      list.map(r=>`<tr><td>${Fmt.esc(r.payee)}</td><td>${Fmt.esc(r.category)}</td><td>${r.dir==='in'?'Eingang':'Ausgang'}</td><td>${Fmt.esc(r.interval)}</td><td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(r.amount)}</td><td class="r">${Fmt.eur(r.monthly)}</td><td>${Fmt.date(r.last)}</td><td>${r.status==='aktiv'?Fmt.date(r.next):'–'}</td><td>${st(r)}</td></tr>`).join('')+'</tbody></table>'
+      :'<span class="muted">Keine wiederkehrenden Zahlungen in dieser Richtung erkannt.</span>';
+    const mn=m=>Fmt.month(m);
+    this.$('recIssues').innerHTML=issues.length?'<ul class="issues">'+issues.map(r=>{
+      const parts=[];
+      if(r.status==='ausgefallen') parts.push(`ausgefallen: erwartet am ${Fmt.date(r.next)}, bisher keine Buchung`);
+      if(r.status==='vermutlich beendet') parts.push(`vermutlich beendet: letzte Zahlung am ${Fmt.date(r.last)}`);
+      if(r.missing.length) parts.push(`fehlte in ${r.missing.map(mn).join(', ')}`);
+      if(r.changed) parts.push(`Betrag geändert von ${Fmt.eur(r.changed.from)} auf ${Fmt.eur(r.changed.to)}`);
+      return `<li><b>${Fmt.esc(r.payee)}</b> (${r.dir==='in'?'Eingang':'Ausgang'}, ${Fmt.esc(r.interval)}): ${Fmt.esc(parts.join('; '))}</li>`;
+    }).join('')+'</ul>':'<span class="muted">Keine Auffälligkeiten erkannt.</span>';
+    // Diagramm: feste Zahlungen je Monat
+    const months=[...new Set(list.flatMap(r=>Object.keys(r.perMonth)))].sort();
+    const per=d=>months.map(m=>list.filter(r=>r.dir===d&&!r.internal).reduce((x,r)=>x+(r.perMonth[m]||0),0));
+    const ds=[]; if(dir!=='out') ds.push({label:'Eingänge',data:per('in'),backgroundColor:PALETTE[1]}); if(dir!=='in') ds.push({label:'Ausgaben',data:per('out'),backgroundColor:PALETTE[3]});
+    this.charts.draw('cRecFlow','bar',{labels:months.map(mn),datasets:ds},{legend:1});
+    // Matrix der letzten 12 Monate: Betrag, "fehlt" bei Ausfall
+    const last12=months.slice(-12);
+    this.$('recMatrix').innerHTML=list.length&&last12.length?'<table><thead><tr><th>Name</th>'+last12.map(m=>`<th class="r">${Fmt.esc(mn(m))}</th>`).join('')+'</tr></thead><tbody>'+
+      list.filter(r=>!r.internal).map(r=>`<tr><td>${Fmt.esc(r.payee)}</td>`+last12.map(m=>{
+        const v=r.perMonth[m];
+        if(v!=null) return `<td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(v)}</td>`;
+        if(r.missing.includes(m)) return '<td class="r neg">fehlt</td>';
+        return '<td class="r muted">–</td>';
+      }).join('')+'</tr>').join('')+'</tbody></table>':'<span class="muted">Keine Daten.</span>';
   }
 
   /** Bestand, Import-Protokoll (mit Rückgängig-Knopf je Import) */

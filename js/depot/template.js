@@ -20,7 +20,8 @@ export const VIEW_HTML = `<header>
   <button data-tab="depot">Depot</button>
   <button data-tab="income">Erträge</button>
   <button data-tab="tax">Freibetrag-Rechner</button>
-  <button data-tab="bank" id="tabBank">Konto</button>
+  <button data-tab="bank">Konto</button>
+  <button data-tab="recurring">Wiederkehrende Zahlungen</button>
   <button data-tab="spend">Ausgaben &amp; Kosten</button>
   <button data-tab="tx">Transaktionen</button>
   <button data-tab="data">Daten</button>
@@ -115,7 +116,20 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Top 10 Absender (Eingänge)</h3><div class="chart"><canvas id="cSenders"></canvas></div></div>
       <div class="card"><h3>Ausgaben nach Kategorie</h3><div class="chart"><canvas id="cCats"></canvas></div></div>
     </div>
-    <div class="card mt"><h3>Empfänger &amp; Absender – Kategorien zuordnen</h3><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="tbl-wrap" id="payeeTable"></div></div>
+    <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="tbl-wrap" id="payeeTable"></div></div>
+  </section>
+
+  <!-- Wiederkehrende Zahlungen -->
+  <section class="tab" id="tab-recurring">
+    <div class="grid kpis" id="kpiRec"></div>
+    <div class="card mb">
+      <div class="row between"><h3 class="m0">Verträge und regelmäßige Zahlungen</h3>
+        <select id="recDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div>
+      <div class="tbl-wrap mt" id="recTable"></div>
+    </div>
+    <div class="card mb"><h3>Auffälligkeiten: ausgefallen, beendet, Betrag geändert</h3><div id="recIssues"></div></div>
+    <div class="grid charts"><div class="card"><h3>Feste Zahlungen pro Monat</h3><div class="chart"><canvas id="cRecFlow"></canvas></div></div></div>
+    <div class="card"><h3>Monatsübersicht der letzten 12 Monate</h3><div class="tbl-wrap" id="recMatrix"></div></div>
   </section>
 
   <!-- Ausgaben -->

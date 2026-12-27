@@ -1,6 +1,7 @@
 import { Fmt, $, toast, download, LIMITS } from './util.js';
 import { Analytics } from './depot/analytics.js';
 import { accountSummary } from './depot/summary.js';
+import { AccountProfile } from './depot/profile.js';
 
 /**
  * Startseite: Kontenübersicht mit Kennzahlen, Konten anlegen/umbenennen/löschen,
@@ -13,18 +14,19 @@ export class StartPage {
   /** Kennzahlen eines Kontos (setzt dabei t.kind) */
   stats(a){
     const tx=[...a.tx].sort((x,y)=>x.ts-y.ts); new Analytics(tx);
-    return accountSummary(tx,this.ctx.prices,a.cfg);
+    const s=accountSummary(tx,this.ctx.prices,a.cfg); s.profile=new AccountProfile(tx); return s;
   }
 
   render(){
     const m=this.ctx.manager, list=m.list();
+    const giro=s=>s.profile.type==='giro'; // Girokonto: kein Portfolio, nur Saldo
     const cards=list.map(a=>{
       const s=this.stats(a), has=a.tx.length>0;
       return `<div class="card acc" data-id="${Fmt.esc(a.id)}">
         <h3 class="m0 accname">${Fmt.esc(a.name)}</h3>
-        <div class="muted small">${Fmt.num(a.tx.length,0)} Transaktionen</div>
-        <div class="value">${has?Fmt.eur(s.total):'–'}</div>
-        <div class="muted small">${has?`Portfolio ${Fmt.eur(s.value)}${s.cashReliable?` · Cash ${Fmt.eur(s.cash)}`:''}`:'noch keine Daten'}</div>
+        <div class="muted small"><span class="badge">${Fmt.esc(s.profile.label)}</span> ${Fmt.num(a.tx.length,0)} Transaktionen</div>
+        <div class="value">${has?Fmt.eur(giro(s)?s.cash:s.total):'–'}</div>
+        <div class="muted small">${has?(giro(s)?'Saldo der importierten Buchungen':`Portfolio ${Fmt.eur(s.value)}${s.cashReliable?` · Cash ${Fmt.eur(s.cash)}`:''}`):'noch keine Daten'}</div>
         <div class="row mt"><button class="primary" data-act="open">Öffnen</button><button data-act="rename">Umbenennen</button><button class="danger" data-act="delete">Löschen</button></div>
       </div>`;}).join('');
     this.root.innerHTML=`
