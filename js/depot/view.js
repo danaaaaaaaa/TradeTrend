@@ -7,6 +7,7 @@ import { DepotHistory } from './history.js';
 import { TaxCalculator, VorabCalculator } from './tax.js';
 import { Categorizer, PurposeAnalyzer } from './categorize.js';
 import { BalanceCheck } from './balance.js';
+import { TxFilter } from './filter.js';
 import { AccountProfile } from './profile.js';
 import { Recurring } from './recurring.js';
 import { accountSummary } from './summary.js';
@@ -77,6 +78,13 @@ export class AccountView {
     this.$('typeFilter').onchange=()=>this.renderTxTable();
     this.$('tabs').onclick=e=>{
       const b=e.target.closest('button'); if(b) this.showTab(b.dataset.tab);
+    };
+    // Kombinierter Filter: jede Änderung berechnet alle Ansichten neu
+    ['fFrom','fTo','fDir','fMin','fMax','fMode','fCats','fTypes'].forEach(id=>this.$(id).onchange=()=>this.render());
+    this.$('fText').oninput=()=>{ clearTimeout(this.ft); this.ft=setTimeout(()=>this.render(),250); };
+    this.$('fReset').onclick=()=>{
+      ['fFrom','fTo','fMin','fMax','fText'].forEach(id=>this.$(id).value=''); this.$('fDir').value='all'; this.$('fMode').value='and';
+      [...this.$('fCats').options,...this.$('fTypes').options].forEach(o=>o.selected=false); this.render();
     };
     this.$('recDir').onchange=()=>this.renderRecurring();
     this.$('bankDir').onchange=()=>this.renderBank();
@@ -269,11 +277,33 @@ export class AccountView {
     if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
   }
 
+  /** Zeitraum-Auswahl und kombinierter Filter anwenden */
   filtered(){
     const p=this.$('period').value;
-    if(p==='all') return this.all;
-    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); return this.all.filter(t=>t.ts>=c.getTime()); }
-    return this.all.filter(t=>t.year===p);
+    let r=this.all;
+    if(p==='12m'){ const c=new Date(); c.setFullYear(c.getFullYear()-1); r=r.filter(t=>t.ts>=c.getTime()); }
+    else if(p!=='all') r=r.filter(t=>t.year===p);
+    const f=this.readFilter();
+    this.$('filterState').textContent=f.count()?`${f.count()} Bedingung(en) aktiv`:'aus';
+    if(!f.count()) return r;
+    const catMap=this.account.cfg.catMap||{};
+    const ctx={category:t=>Categorizer.categoryOf(t,catMap,this.extra),text:t=>[t.name,t.counterparty,t.description,t.symbol].join(' ')};
+    return r.filter(t=>f.matches(t,ctx));
+  }
+
+  /** Werte der Filterfelder einlesen */
+  readFilter(){
+    const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
+    return new TxFilter({from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.$('fDir').value,min:this.$('fMin').value,max:this.$('fMax').value,
+      text:this.$('fText').value,mode:this.$('fMode').value,cats:sel('fCats'),types:sel('fTypes')});
+  }
+
+  /** Auswahllisten für Kategorien und Buchungsarten (Auswahl bleibt erhalten) */
+  buildFilterLists(){
+    const fill=(id,vals,label)=>{ const s=this.$(id), keep=new Set([...s.selectedOptions].map(o=>o.value));
+      s.innerHTML=vals.map(v=>`<option value="${Fmt.esc(v)}"${keep.has(v)?' selected':''}>${Fmt.esc(label(v))}</option>`).join(''); };
+    fill('fCats',this.cats(),x=>x);
+    fill('fTypes',[...new Set(this.all.map(t=>t.type))].sort(),x=>Fmt.label(x));
   }
 
   /** Alle Kategorien (Standard + eigene) */
@@ -295,7 +325,7 @@ export class AccountView {
     const box=this.$('payeeDetail'); box.hidden=false;
     box.innerHTML=`<div class="row between"><h3 class="m0">Buchungen: ${Fmt.esc(name)}</h3><button data-close>Schließen</button></div><div class="mt" id="payeeDetailTbl"></div>`;
     const catMap=this.account.cfg.catMap||{}, dir=this.$('bankDir').value;
-    const rows=this.all.filter(t=>(t.kind==='bankIn'||t.kind==='bankOut')&&Categorizer.payeeOf(t)===name);
+    const rows=this.view.filter(t=>(t.kind==='bankIn'||t.kind==='bankOut')&&Categorizer.payeeOf(t)===name);
     const tbl=new DataTable(box.querySelector('#payeeDetailTbl'),[
       {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
@@ -345,6 +375,8 @@ export class AccountView {
     this.$('empty').hidden=has;
     // ohne Daten: nur die Willkommen-Karte mit dem Ablagefeld (keine leeren Reiter, kein zweites Feld)
     this.$('tabs').hidden=!has; this.host.querySelectorAll('.tab').forEach(t=>t.hidden=!has);
+    this.$('advFilter').hidden=!has;
+    if(has){ this.computeExtra(); this.buildFilterLists(); }
     this.view=this.filtered(); this.an=new Analytics(this.view);
     this.applyTabs();
     if(!this.readonly) this.renderData();
@@ -655,7 +687,7 @@ export class AccountView {
   renderBank(){
     this.renderBalanceCheck();
     const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
-    const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats'];
+    const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats','cPiePayees','cPieSenders'];
     if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
     const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap,this.extra), payee=t=>Categorizer.payeeOf(t);
     // Umbuchungen zwischen eigenen Konten/Sparfächern verfälschen Einnahmen und Ausgaben -> getrennt behandeln
@@ -673,6 +705,14 @@ export class AccountView {
     this.charts.draw('cSenders','bar',{labels:senders.map(x=>x[0].slice(0,26)),datasets:[{label:'Eingänge',data:senders.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
     const cats=an.groupSum(t=>t.kind==='bankOut',cat,Analytics.value);
     this.charts.draw('cCats','bar',{labels:cats.map(x=>x[0]),datasets:[{label:'Ausgaben',data:cats.map(x=>x[1]),backgroundColor:PALETTE[2]}]},{horizontal:1});
+    // Kuchendiagramme: Anteil der größten Empfänger/Absender, Rest als "Übrige"
+    const pie=(id,list)=>{
+      const top=list.slice(0,8), rest=list.slice(8).reduce((s,x)=>s+x[1],0);
+      const d=rest>0?[...top,['Übrige',rest]]:top;
+      this.charts.draw(id,'doughnut',{labels:d.map(x=>x[0].slice(0,28)),datasets:[{data:d.map(x=>x[1]),backgroundColor:d.map((_,i)=>PALETTE[i%PALETTE.length]),borderWidth:0}]});
+    };
+    pie('cPiePayees',an.groupSum(t=>t.kind==='bankOut',payee,Analytics.value));
+    pie('cPieSenders',an.groupSum(t=>t.kind==='bankIn',payee,Analytics.value));
     // Tabelle: alle Empfänger/Absender mit änderbarer Kategorie (gilt für alle Buchungen dieses Namens)
     const by=new Map();
     const dir=this.$('bankDir').value;

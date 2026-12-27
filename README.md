@@ -47,3 +47,8 @@ keine Vorabpauschale) und keine Steuerberatung.
 - **Verwendungszwecke**: Häufige Begriffe (ab 3 Buchungen, z. B. „Umbuchung“) werden automatisch ausgewertet und kategorisiert; die Zuordnung ist änderbar.
 - **Summenzeilen** unter gefilterten Tabellen.
 - **Depot**: Spalten Kurs, Marktwert, unrealisierter/realisierter Gewinn. Aktuelle Kurse kommen nur über die GitHub Action (ISINs in `data/isins.txt`); fehlt ein Kurs, wird gewarnt und kann ein Kurs manuell eingetragen werden.
+
+## Kombinierter Filter und Kuchendiagramme
+
+- Der Bereich **Filter** (über den Reitern) kombiniert Zeitraum (von/bis), Richtung, Betragsspanne, Text (Komma = ODER, `-` schließt aus), Kategorien und Buchungsarten. Der Zeitraum gilt immer zusätzlich; die übrigen Bedingungen lassen sich mit **UND** oder **ODER** verknüpfen. Der Filter wirkt auf alle Reiter außer der Positionstabelle im Depot.
+- Im Reiter Konto zeigen Kuchendiagramme den Anteil der größten Empfänger (Ausgaben) und Absender (Eingänge).

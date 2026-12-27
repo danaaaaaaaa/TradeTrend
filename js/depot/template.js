@@ -28,6 +28,22 @@ export const VIEW_HTML = `<header>
 </nav>
 
 <main>
+  <details class="card mb" id="advFilter" hidden>
+    <summary><b>Filter</b> <span class="badge" id="filterState">aus</span></summary>
+    <div class="fgrid mt">
+      <label>Von<input type="date" id="fFrom"></label>
+      <label>Bis<input type="date" id="fTo"></label>
+      <label>Richtung<select id="fDir"><option value="all">Alle</option><option value="in">Eingänge / Erlöse</option><option value="out">Ausgänge / Kosten</option></select></label>
+      <label>Betrag ab (€)<input type="number" id="fMin" min="0" step="0.01"></label>
+      <label>Betrag bis (€)<input type="number" id="fMax" min="0" step="0.01"></label>
+      <label>Text (Name, Verwendungszweck)<input type="text" id="fText" placeholder="z. B. miete, strom, -netflix"></label>
+      <label>Kategorien<select id="fCats" multiple size="5"></select></label>
+      <label>Buchungsarten<select id="fTypes" multiple size="5"></select></label>
+      <label>Verknüpfung<select id="fMode"><option value="and">UND – alle gesetzten Bedingungen</option><option value="or">ODER – mindestens eine</option></select></label>
+    </div>
+    <p class="note">Der Zeitraum (oben und von/bis) gilt immer zusätzlich. Text: Begriffe mit Komma trennen (ODER), „-“ davor schließt aus. Mehrfachauswahl mit Strg/Cmd-Klick.</p>
+    <button id="fReset">Filter zurücksetzen</button>
+  </details>
   <div id="empty" class="card" hidden>
     <h2>Willkommen</h2>
     <p class="muted">Lege Dateien ab, um die Auswertung zu starten. Die App erkennt selbst, ob es sich um PDF-Dokumente (Abrechnungen, Kontoauszüge), eine CSV-Datei oder ein Backup handelt.<br>Spätere Importe ergänzen nur neue Transaktionen – nichts wird doppelt gespeichert.</p>
@@ -117,6 +133,8 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Top 10 Empfänger (Ausgaben)</h3><div class="chart"><canvas id="cPayees"></canvas></div></div>
       <div class="card"><h3>Top 10 Absender (Eingänge)</h3><div class="chart"><canvas id="cSenders"></canvas></div></div>
       <div class="card"><h3>Ausgaben nach Kategorie</h3><div class="chart"><canvas id="cCats"></canvas></div></div>
+      <div class="card"><h3>Ausgaben je Empfänger (Anteil)</h3><div class="chart"><canvas id="cPiePayees"></canvas></div></div>
+      <div class="card"><h3>Eingänge je Absender (Anteil)</h3><div class="chart"><canvas id="cPieSenders"></canvas></div></div>
     </div>
     <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="row bulk" id="bulkBar"><select id="bulkCat" title="Kategorie"></select><button id="btnBulk">Auswahl zuweisen</button><input id="newCat" type="text" maxlength="30" placeholder="Neue Kategorie"><button id="btnNewCat">Anlegen</button></div><div class="tbl-wrap" id="payeeTable"></div></div>
     <div class="card mt" id="payeeDetail" hidden></div>
