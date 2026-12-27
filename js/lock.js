@@ -51,12 +51,12 @@ export class LockScreen {
     });
   }
 
-  static LOGIN=`<div class="lock card"><h2>🔒 Depot-Auswertung</h2>
+  static LOGIN=`<div class="lock card"><div class="brand lockbrand">Depot-Auswertung</div><h2>Entsperren</h2>
     <p class="muted">Bitte Passwort eingeben, um deine Konten zu entsperren.</p>
     <form autocomplete="off"><label>Passwort<br><input type="password" name="pw" autocomplete="current-password" required></label>
     <p class="msg neg"></p><button class="primary" type="submit">Entsperren</button></form>
     <p class="small muted">Passwort vergessen? Es gibt keine Wiederherstellung. <button class="link reset" type="button">Alle Daten löschen und neu starten</button></p></div>`;
-  static SETUP=`<div class="lock card"><h2>🔐 Passwort festlegen</h2>
+  static SETUP=`<div class="lock card"><div class="brand lockbrand">Depot-Auswertung</div><h2>Passwort festlegen</h2>
     <p class="muted">Alle Konten werden mit diesem Passwort verschlüsselt (AES-256) im Browser gespeichert. Das Passwort wird nirgends gespeichert und kann <b>nicht wiederhergestellt</b> werden – bitte sicher aufbewahren.</p>
     <form autocomplete="off"><label>Neues Passwort (mind. ${10} Zeichen)<br><input type="password" name="pw" autocomplete="new-password" required></label><br>
     <label>Wiederholen<br><input type="password" name="pw2" autocomplete="new-password" required></label>

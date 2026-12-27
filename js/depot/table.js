@@ -35,6 +35,6 @@ export class DataTable {
       || `<tr><td colspan="${this.cols.length}" class="muted">Keine Einträge</td></tr>`;
     this.root.querySelector('.count').textContent=`${r.length} Einträge`;
     this.root.querySelector('.pager').innerHTML= pages>1
-      ? `<button data-act="prev" ${this.page===0?'disabled':''}>←</button> Seite ${this.page+1} / ${pages} <button data-act="next" ${this.page>=pages-1?'disabled':''}>→</button>` : '';
+      ? `<button data-act="prev" ${this.page===0?'disabled':''}>Zurück</button> Seite ${this.page+1} / ${pages} <button data-act="next" ${this.page>=pages-1?'disabled':''}>Weiter</button>` : '';
   }
 }

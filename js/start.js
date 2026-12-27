@@ -28,7 +28,7 @@ export class StartPage {
         <div class="row mt"><button class="primary" data-act="open">Öffnen</button><button data-act="rename">Umbenennen</button><button class="danger" data-act="delete">Löschen</button></div>
       </div>`;}).join('');
     this.root.innerHTML=`
-      <header><h1>📊 Depot-Auswertung</h1><button id="btnTheme" title="Hell/Dunkel">🌓</button><button id="btnLock">🔒 Sperren</button></header>
+      <header><h1 class="brand">Depot-Auswertung</h1><button id="btnTheme" title="Hell/Dunkel wechseln">Design</button><button id="btnLock">Sperren</button></header>
       <main>
         <div class="row between mb"><h2 class="m0">Konten</h2>
           <form id="newAcc" class="row"><input type="text" name="name" maxlength="60" placeholder="Name des neuen Kontos" required><button class="primary" type="submit">Konto anlegen</button></form></div>

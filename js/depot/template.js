@@ -1,12 +1,24 @@
+/** Ablagefelder (Drag & Drop oder Klick) für PDF- und CSV-Import; die Ansicht verbindet sie über data-kind */
+const DROPZONES = `
+  <div class="dz" data-kind="pdf" role="button" tabindex="0" aria-label="PDF-Dokumente hochladen">
+    <div class="dz-title">PDF-Dokumente hier ablegen</div>
+    <div class="dz-sub">oder klicken zum Auswählen. Mehrere Dateien oder ganze Ordner, auch ca. 200 auf einmal.</div>
+    <div class="dz-tags"><span>Kontoauszüge</span><span>Wertpapierabrechnungen</span><span>Scans (OCR)</span></div>
+  </div>
+  <div class="dz" data-kind="csv" role="button" tabindex="0" aria-label="CSV-Dateien hochladen">
+    <div class="dz-title">CSV- oder JSON-Dateien hier ablegen</div>
+    <div class="dz-sub">oder klicken zum Auswählen. Trade-Republic-Export und App-Backup.</div>
+  </div>`;
+
 /** HTML-Gerüst der Konto-Ansicht (statisch, enthält keine Nutzerdaten) */
 export const VIEW_HTML = `<header>
-  <button id="btnBack" title="Zur Kontenübersicht">← Konten</button>
-  <h1 id="accTitle"></h1>
+  <button id="btnBack" title="Zur Kontenübersicht">Zurück zu den Konten</button>
+  <h1 id="accTitle" class="brand"></h1>
   <select id="period" title="Zeitraum"></select>
   <button class="primary" id="btnUpload">CSV hochladen</button>
   <button class="primary" id="btnPdf">PDF-Import</button>
-  <button id="btnTheme" title="Hell/Dunkel">🌓</button>
-  <button id="btnLock" title="App sperren">🔒</button>
+  <button id="btnTheme" title="Hell/Dunkel wechseln">Design</button>
+  <button id="btnLock" title="App sperren">Sperren</button>
 </header>
 <nav id="tabs">
   <button data-tab="overview" class="active">Übersicht</button>
@@ -21,9 +33,9 @@ export const VIEW_HTML = `<header>
 
 <main>
   <div id="empty" class="card" hidden>
-    <h2>Willkommen 👋</h2>
+    <h2>Willkommen</h2>
     <p class="muted">Lade eine CSV-Datei oder PDF-Dokumente (Abrechnungen, Kontoauszüge) hoch, um die Auswertung zu starten.<br>Spätere Importe ergänzen nur neue Transaktionen – nichts wird doppelt gespeichert.</p>
-    <button class="primary" id="btnUpload2">CSV auswählen</button> <button id="btnPdf2">PDFs auswählen</button>
+    <div class="dzs">${DROPZONES}</div>
   </div>
 
   <!-- Übersicht -->
@@ -135,7 +147,7 @@ export const VIEW_HTML = `<header>
   <!-- Daten -->
   <section class="tab" id="tab-data">
     <div class="card mb">
-      <div class="drop" id="drop">CSV-/JSON-Dateien oder PDF-Dokumente hierher ziehen<br><br><button class="primary" id="btnUpload3">CSV/JSON wählen</button> <button class="primary" id="btnPdf3">PDF-Dokumente wählen</button></div>
+      <div class="dzs">${DROPZONES}</div>
       <div id="pdfProgress" class="pdfprog" hidden></div>
       <p class="muted small m0">Beim Import wird jede Transaktion anhand ihrer <code>transaction_id</code> bzw. eines aus dem PDF abgeleiteten Schlüssels geprüft. Bereits gespeicherte Einträge und bereits importierte PDF-Dateien werden übersprungen. Die Daten liegen nur lokal und verschlüsselt in deinem Browser.</p>
     </div>

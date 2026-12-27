@@ -1,4 +1,4 @@
-import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS } from '../util.js';
+import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS, filesFromDrop } from '../util.js';
 import { CsvParser, Transaction } from './csv.js';
 import { Analytics } from './analytics.js';
 import { Charts } from './charts.js';
@@ -23,7 +23,7 @@ export class AccountView {
     host.innerHTML=VIEW_HTML;
     this.$=id=>host.querySelector('#'+id);
     $('toast').classList.remove('show');
-    this.$('accTitle').textContent='📊 '+account.name;
+    this.$('accTitle').textContent=account.name;
     this.buildTables();
     this.bind();
     this.reload();
@@ -83,22 +83,30 @@ export class AccountView {
       // Gesamtansicht: nur lesen – Import, Rechner und Datenverwaltung gehören zu den einzelnen Konten
       ['btnUpload','btnPdf'].forEach(id=>this.$(id).hidden=true);
       this.host.querySelectorAll('[data-tab=tax],[data-tab=data]').forEach(b=>b.hidden=true);
-      this.$('empty').querySelectorAll('button').forEach(b=>b.hidden=true);
+      this.host.querySelectorAll('.dz').forEach(z=>z.hidden=true);
       return;
     }
     const pickCsv=()=>this.$('file').click(), pickPdf=()=>this.$('filePdf').click();
-    ['btnUpload','btnUpload2','btnUpload3'].forEach(id=>this.$(id).onclick=pickCsv);
-    ['btnPdf','btnPdf2','btnPdf3'].forEach(id=>this.$(id).onclick=pickPdf);
+    this.$('btnUpload').onclick=pickCsv; this.$('btnPdf').onclick=pickPdf;
     this.$('file').onchange=e=>{ this.handleCsv([...e.target.files]); e.target.value=''; };
     this.$('filePdf').onchange=e=>{ this.handlePdf([...e.target.files]); e.target.value=''; };
-    const drop=this.$('drop');
-    ['dragover','dragenter'].forEach(ev=>this.host.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
-    ['dragleave','drop'].forEach(ev=>this.host.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
-    this.host.addEventListener('drop',e=>{
-      const fs=[...e.dataTransfer.files];
-      this.handleCsv(fs.filter(f=>!/\.pdf$/i.test(f.name)));
-      this.handlePdf(fs.filter(f=>/\.pdf$/i.test(f.name)));
+    // Ablagefelder: Klick/Enter öffnet die Dateiauswahl, Ablegen startet den Import
+    this.host.querySelectorAll('.dz').forEach(z=>{
+      const pdf=z.dataset.kind==='pdf';
+      z.onclick=pdf?pickPdf:pickCsv;
+      z.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); z.click(); } };
+      z.ondragover=e=>{ e.preventDefault(); z.classList.add('over'); };
+      z.ondragleave=()=>z.classList.remove('over');
+      z.ondrop=async e=>{
+        e.preventDefault(); e.stopPropagation(); z.classList.remove('over');
+        const fs=await filesFromDrop(e), isPdf=f=>/\.pdf$/i.test(f.name);
+        // Dateien in das jeweils passende Verfahren leiten, egal in welches Feld sie fallen
+        this.handleCsv(fs.filter(f=>!isPdf(f))); this.handlePdf(fs.filter(isPdf));
+      };
     });
+    // Außerhalb der Felder: Browser soll abgelegte Dateien nicht selbst öffnen
+    this.host.addEventListener('dragover',e=>e.preventDefault());
+    this.host.addEventListener('drop',e=>e.preventDefault());
     // Freibetrag-Rechner
     this.$('taxAllowance').value=cfg.allowance; this.$('taxUsed').value=cfg.used; this.$('taxChurch').value=String(cfg.church);
     ['taxAllowance','taxUsed','taxChurch'].forEach(id=>this.$(id).onchange=()=>{
@@ -439,7 +447,7 @@ export class AccountView {
       const auto=this.prices.get(k), manual=cfg.px[k], price=manual??(auto&&auto.price);
       const tf=cfg.tf[k]??TaxCalculator.defaultTf(p.assetClass);
       const opts=TaxCalculator.TF_OPTIONS.map(([v,l])=>`<option value="${v}" ${v===tf?'selected':''}>${l}</option>`).join('');
-      const src=manual?'<span class="badge" title="manuell">✎</span> ':(auto?'':'');
+      const src=manual?'<span class="badge" title="manuell">manuell</span> ':(auto?'':'');
       let cells=`<td>${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small></td>
         <td><select class="tf" data-k="${Fmt.esc(k)}">${opts}</select></td>
         <td class="r">${Fmt.num(shares)}</td>

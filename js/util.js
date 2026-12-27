@@ -56,3 +56,24 @@ export function toast(msg){
 
 /** Maximale Dateigrößen (Schutz vor versehentlich riesigen Dateien) */
 export const LIMITS = { csv: 25*1024*1024, pdf: 60*1024*1024, backup: 200*1024*1024 };
+
+/**
+ * Dateien aus einem Drop-Ereignis; Ordner werden (soweit der Browser es erlaubt) rekursiv durchsucht.
+ */
+export async function filesFromDrop(e){
+  const items=[...(e.dataTransfer.items||[])];
+  const entries=items.map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(!entries.length) return [...e.dataTransfer.files];
+  const out=[];
+  const walk=async en=>{
+    if(en.isFile){ out.push(await new Promise((res,rej)=>en.file(res,rej))); return; }
+    const rd=en.createReader();
+    for(;;){ // readEntries liefert in Blöcken, bis die Liste leer ist
+      const batch=await new Promise((res,rej)=>rd.readEntries(res,rej));
+      if(!batch.length) break;
+      for(const c of batch) await walk(c);
+    }
+  };
+  for(const en of entries) await walk(en);
+  return out;
+}
