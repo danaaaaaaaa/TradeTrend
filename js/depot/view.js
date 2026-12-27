@@ -80,10 +80,18 @@ export class AccountView {
       const b=e.target.closest('button'); if(b) this.showTab(b.dataset.tab);
     };
     // Kombinierter Filter: jede Änderung berechnet alle Ansichten neu
-    ['fFrom','fTo','fDir','fMin','fMax','fMode','fCats','fTypes'].forEach(id=>this.$(id).onchange=()=>this.render());
-    this.$('fText').oninput=()=>{ clearTimeout(this.ft); this.ft=setTimeout(()=>this.render(),250); };
+    ['fFrom','fTo','fMin','fMax','fCats','fTypes','fDirSeg','fModeSeg'].forEach(id=>this.$(id).onchange=()=>this.render());
+    this.$('fPurpose').oninput=()=>{ clearTimeout(this.ft); this.ft=setTimeout(()=>this.render(),250); };
+    // Namen als Chips: Enter, Komma oder Auswahl aus der Vorschlagsliste fügt hinzu, x entfernt
+    this.payeeChips=[];
+    const addChip=()=>{ const i=this.$('fPayeeIn'), v=i.value.trim().replace(/,$/,''); i.value=''; if(v&&!this.payeeChips.includes(v)){ this.payeeChips.push(v); this.renderChips(); this.render(); } };
+    this.$('fPayeeIn').onkeydown=e=>{ if(e.key==='Enter'||e.key===','){ e.preventDefault(); addChip(); } else if(e.key==='Backspace'&&!e.target.value&&this.payeeChips.length){ this.payeeChips.pop(); this.renderChips(); this.render(); } };
+    // Auswahl aus der Vorschlagsliste (kein Tastatur-Input) fügt direkt hinzu
+    this.$('fPayeeIn').oninput=e=>{ if(e.inputType==null||e.inputType==='insertReplacementText') addChip(); };
+    this.$('fPayeeIn').onchange=()=>{ if([...this.$('payeeList').options].some(o=>o.value===this.$('fPayeeIn').value)) addChip(); };
+    this.$('payeeChips').addEventListener('click',e=>{ const x=e.target.closest('[data-rm]'); if(!x) return; this.payeeChips.splice(+x.dataset.rm,1); this.renderChips(); this.render(); });
     this.$('fReset').onclick=()=>{
-      ['fFrom','fTo','fMin','fMax','fText'].forEach(id=>this.$(id).value=''); this.$('fDir').value='all'; this.$('fMode').value='and';
+      ['fFrom','fTo','fMin','fMax','fPurpose'].forEach(id=>this.$(id).value=''); this.setRadio('fdir','all'); this.setRadio('fmode','and'); this.payeeChips=[]; this.renderChips();
       [...this.$('fCats').options,...this.$('fTypes').options].forEach(o=>o.selected=false); this.render();
     };
     // Gespeicherte Suchen (Slots): Auswahl lädt den Filter, Speichern legt/aktualisiert einen Slot
@@ -291,22 +299,38 @@ export class AccountView {
     this.$('filterState').textContent=f.count()?`${f.count()} Bedingung(en) aktiv`:'aus';
     if(!f.count()) return r;
     const catMap=this.account.cfg.catMap||{};
-    const ctx={category:t=>Categorizer.categoryOf(t,catMap,this.extra),text:t=>[t.name,t.counterparty,t.description,t.symbol].join(' ')};
+    const ctx={category:t=>Categorizer.categoryOf(t,catMap,this.extra),
+      payee:t=>[Categorizer.payeeOf(t),t.name,t.counterparty,t.symbol].join(' '),
+      purpose:t=>{ const d=t.description||''; return d.includes(' · ')?d.split(' · ').slice(1).join(' '):d; }};
     return r.filter(t=>f.matches(t,ctx));
+  }
+
+  /** Radio-Gruppe lesen/setzen */
+  radio(name){ return this.host.querySelector(`input[name=${name}]:checked`)?.value; }
+  setRadio(name,v){ const r=this.host.querySelector(`input[name=${name}][value="${v}"]`)||this.host.querySelector(`input[name=${name}]`); r.checked=true; }
+
+  /** Namens-Chips zeichnen (Texte nur per Fmt.esc) */
+  renderChips(){
+    const box=this.$('payeeChips'), inp=this.$('fPayeeIn');
+    box.querySelectorAll('.chip').forEach(c=>c.remove());
+    this.payeeChips.forEach((n,i)=>{ const c=document.createElement('span'); c.className='chip'; c.textContent=n;
+      const b=document.createElement('button'); b.type='button'; b.dataset.rm=i; b.title='Entfernen'; b.textContent='\u00d7'; c.appendChild(b); box.insertBefore(c,inp); });
   }
 
   /** Rohwerte aller Filterfelder (zum Speichern) */
   filterState(){
     const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
-    return {period:this.$('period').value,from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.$('fDir').value,min:this.$('fMin').value,max:this.$('fMax').value,
-      text:this.$('fText').value,mode:this.$('fMode').value,cats:sel('fCats'),types:sel('fTypes')};
+    return {period:this.$('period').value,from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.radio('fdir'),min:this.$('fMin').value,max:this.$('fMax').value,
+      payee:[...this.payeeChips],purpose:this.$('fPurpose').value,mode:this.radio('fmode'),cats:sel('fCats'),types:sel('fTypes')};
   }
 
   /** Felder aus gespeichertem Zustand setzen und neu rendern */
   applyFilterState(s){
     const set=(id,v)=>{ this.$(id).value=v??''; };
     if([...this.$('period').options].some(o=>o.value===s.period)) set('period',s.period);
-    set('fFrom',s.from); set('fTo',s.to); set('fDir',s.dir||'all'); set('fMin',s.min); set('fMax',s.max); set('fText',s.text); set('fMode',s.mode||'and');
+    set('fFrom',s.from); set('fTo',s.to); set('fMin',s.min); set('fMax',s.max);
+    set('fPurpose',s.purpose??s.text); this.payeeChips=[...(s.payee||[])]; this.renderChips();
+    this.setRadio('fdir',s.dir||'all'); this.setRadio('fmode',s.mode||'and');
     const mark=(id,vals)=>[...this.$(id).options].forEach(o=>{ o.selected=(vals||[]).includes(o.value); });
     mark('fCats',s.cats); mark('fTypes',s.types); this.render();
   }
@@ -320,11 +344,11 @@ export class AccountView {
   }
   loadSlot(id){
     const s=(this.account.cfg.savedFilters||[]).find(x=>x.id===id);
-    if(s){ this.$('fName').value=s.name; this.applyFilterState(s.state); } this.buildSlots();
+    if(s){ this.$('fSlotName').value=s.name; this.applyFilterState(s.state); } this.buildSlots();
   }
   saveSlot(){
     if(this.readonly) return;
-    const name=this.$('fName').value.trim().slice(0,40); if(!name) return toast('Bitte einen Namen für die Suche eingeben');
+    const name=this.$('fSlotName').value.trim().slice(0,40); if(!name) return toast('Bitte einen Namen für die Suche eingeben');
     const list=(this.account.cfg.savedFilters||=[]);
     let s=list.find(x=>x.name.toLowerCase()===name.toLowerCase());
     if(!s){ if(list.length>=12) return toast('Alle 12 Plätze sind belegt – bitte zuerst eine Suche löschen'); s={id:'f'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name}; list.push(s); }
@@ -334,14 +358,12 @@ export class AccountView {
   deleteSlot(){
     const id=this.$('fSlots').value; if(!id||this.readonly) return;
     const cfg=this.account.cfg; cfg.savedFilters=(cfg.savedFilters||[]).filter(x=>x.id!==id);
-    this.persist(); this.$('fName').value=''; this.buildSlots();
+    this.persist(); this.$('fSlotName').value=''; this.buildSlots();
   }
 
   /** Werte der Filterfelder einlesen */
   readFilter(){
-    const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
-    return new TxFilter({from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.$('fDir').value,min:this.$('fMin').value,max:this.$('fMax').value,
-      text:this.$('fText').value,mode:this.$('fMode').value,cats:sel('fCats'),types:sel('fTypes')});
+    const st=this.filterState(); return new TxFilter(st);
   }
 
   /** Auswahllisten für Kategorien und Buchungsarten (Auswahl bleibt erhalten) */
@@ -349,6 +371,8 @@ export class AccountView {
     const fill=(id,vals,label)=>{ const s=this.$(id), keep=new Set([...s.selectedOptions].map(o=>o.value));
       s.innerHTML=vals.map(v=>`<option value="${Fmt.esc(v)}"${keep.has(v)?' selected':''}>${Fmt.esc(label(v))}</option>`).join(''); };
     this.buildSlots();
+    const names=[...new Set(this.all.filter(t=>t.kind==='bankIn'||t.kind==='bankOut').map(t=>Categorizer.payeeOf(t)))].sort((a,b)=>a.localeCompare(b,'de')).slice(0,500);
+    this.$('payeeList').innerHTML=names.map(n=>`<option value="${Fmt.esc(n)}">`).join('');
     fill('fCats',this.cats(),x=>x);
     fill('fTypes',[...new Set(this.all.map(t=>t.type))].sort(),x=>Fmt.label(x));
   }

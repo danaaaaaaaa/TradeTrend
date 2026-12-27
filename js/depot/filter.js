@@ -3,32 +3,38 @@
  *  - Zeitraum (von/bis) gilt immer zusätzlich (UND).
  *  - Die übrigen Bedingungen (Text, Kategorie, Typ, Richtung, Betrag) werden je nach Modus mit UND (alle) oder ODER (mindestens eine) verknüpft;
  *    nicht ausgefüllte Bedingungen zählen nicht mit.
- *  - Text: mehrere Begriffe mit Komma getrennt (ODER); ein vorangestelltes "-" schließt den Begriff aus.
+ *  - Empfänger/Absender und Verwendungszweck sind getrennte Bedingungen. Jeweils mehrere Begriffe möglich (ODER innerhalb des Feldes:
+ *    Name1 und Name2 liefern Buchungen von beiden); ein vorangestelltes "-" schließt den Begriff aus.
  */
 export class TxFilter {
   constructor(c={}){
     this.from=c.from||''; this.to=c.to||''; this.mode=c.mode==='or'?'or':'and';
     this.dir=c.dir||'all'; this.min=c.min===''||c.min==null?null:Number(c.min); this.max=c.max===''||c.max==null?null:Number(c.max);
     this.cats=new Set(c.cats||[]); this.types=new Set(c.types||[]);
-    const terms=String(c.text||'').toLowerCase().split(',').map(s=>s.trim()).filter(Boolean);
-    this.inc=terms.filter(s=>!s.startsWith('-')); this.exc=terms.filter(s=>s.startsWith('-')&&s.length>1).map(s=>s.slice(1).trim());
+    this.payee=TxFilter.terms(c.payee); this.purpose=TxFilter.terms(c.purpose);
   }
+  /** Begriffe (Liste oder Komma-Text) in einschließende und ausschließende aufteilen */
+  static terms(v){
+    const a=(Array.isArray(v)?v:String(v||'').split(',')).map(s=>String(s).toLowerCase().trim()).filter(Boolean);
+    return {inc:a.filter(s=>!s.startsWith('-')),exc:a.filter(s=>s.startsWith('-')&&s.length>1).map(s=>s.slice(1).trim())};
+  }
+  static hit(t,s){ return (!t.inc.length||t.inc.some(x=>s.includes(x)))&&!t.exc.some(x=>s.includes(x)); }
   /** Anzahl gesetzter Bedingungen (für die Anzeige) */
   count(){ return this.conditions().length+(this.from?1:0)+(this.to?1:0); }
   conditions(){
     const c=[];
-    if(this.inc.length||this.exc.length) c.push('text'); if(this.cats.size) c.push('cat'); if(this.types.size) c.push('type');
+    for(const k of ['payee','purpose']) if(this[k].inc.length||this[k].exc.length) c.push(k); if(this.cats.size) c.push('cat'); if(this.types.size) c.push('type');
     if(this.dir!=='all') c.push('dir'); if(this.min!=null&&!isNaN(this.min)||this.max!=null&&!isNaN(this.max)) c.push('amount');
     return c;
   }
-  /** ctx: {payee(t), category(t), text(t)} */
+  /** ctx: {payee(t) Name/Empfänger, purpose(t) Verwendungszweck, category(t)} */
   matches(t,ctx){
     if(this.from&&t.date<this.from) return false;
     if(this.to&&t.date>this.to) return false;
     const conds=this.conditions(); if(!conds.length) return true;
     const test={
-      text:()=>{ const s=ctx.text(t).toLowerCase();
-        const okInc=!this.inc.length||this.inc.some(x=>s.includes(x)), okExc=!this.exc.some(x=>s.includes(x)); return okInc&&okExc; },
+      payee:()=>TxFilter.hit(this.payee,ctx.payee(t).toLowerCase()),
+      purpose:()=>TxFilter.hit(this.purpose,ctx.purpose(t).toLowerCase()),
       cat:()=>this.cats.has(ctx.category(t)),
       type:()=>this.types.has(t.type),
       dir:()=>this.dir==='in'?t.amount>0:t.amount<0,

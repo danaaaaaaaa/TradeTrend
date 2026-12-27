@@ -28,24 +28,49 @@ export const VIEW_HTML = `<header>
 </nav>
 
 <main>
-  <details class="card mb" id="advFilter" hidden>
-    <summary><b>Filter</b> <span class="badge" id="filterState">aus</span></summary>
-    <div class="fgrid mt">
-      <label>Von<input type="date" id="fFrom"></label>
-      <label>Bis<input type="date" id="fTo"></label>
-      <label>Richtung<select id="fDir"><option value="all">Alle</option><option value="in">Eingänge / Erlöse</option><option value="out">Ausgänge / Kosten</option></select></label>
-      <label>Betrag ab (€)<input type="number" id="fMin" min="0" step="0.01"></label>
-      <label>Betrag bis (€)<input type="number" id="fMax" min="0" step="0.01"></label>
-      <label>Text (Name, Verwendungszweck)<input type="text" id="fText" placeholder="z. B. miete, strom, -netflix"></label>
-      <label>Kategorien<select id="fCats" multiple size="5"></select></label>
-      <label>Buchungsarten<select id="fTypes" multiple size="5"></select></label>
-      <label>Verknüpfung<select id="fMode"><option value="and">UND – alle gesetzten Bedingungen</option><option value="or">ODER – mindestens eine</option></select></label>
+  <details class="card mb filter" id="advFilter" hidden>
+    <summary><span class="ftitle">Filter</span><span class="badge" id="filterState">aus</span></summary>
+    <div class="fsec">
+      <div class="fcol">
+        <span class="flabel">Zeitraum</span>
+        <div class="frow"><input type="date" id="fFrom" aria-label="Von"><span class="fsep">bis</span><input type="date" id="fTo" aria-label="Bis"></div>
+      </div>
+      <div class="fcol">
+        <span class="flabel">Richtung</span>
+        <div class="seg" id="fDirSeg"><label><input type="radio" name="fdir" value="all" checked><span>Alle</span></label><label><input type="radio" name="fdir" value="in"><span>Eingänge</span></label><label><input type="radio" name="fdir" value="out"><span>Ausgänge</span></label></div>
+      </div>
+      <div class="fcol">
+        <span class="flabel">Betrag (€, absolut)</span>
+        <div class="frow"><input type="number" id="fMin" min="0" step="0.01" placeholder="ab"><span class="fsep">–</span><input type="number" id="fMax" min="0" step="0.01" placeholder="bis"></div>
+      </div>
     </div>
-    <p class="note">Der Zeitraum (oben und von/bis) gilt immer zusätzlich. Text: Begriffe mit Komma trennen (ODER), „-“ davor schließt aus. Mehrfachauswahl mit Strg/Cmd-Klick.</p>
-    <div class="row bulk"><button id="fReset">Filter zurücksetzen</button>
-      <select id="fSlots" title="Gespeicherte Filter"></select>
-      <input type="text" id="fName" maxlength="40" placeholder="Name der Suche">
-      <button id="fSave">Speichern</button><button id="fDel">Löschen</button></div>
+    <div class="fsec">
+      <div class="fcol wide">
+        <span class="flabel">Name (Empfänger / Absender) – mehrere möglich</span>
+        <div class="chips" id="payeeChips"><input type="text" id="fPayeeIn" list="payeeList" placeholder="Namen eingeben, Enter zum Hinzufügen"></div>
+        <datalist id="payeeList"></datalist>
+      </div>
+      <div class="fcol wide">
+        <span class="flabel">Verwendungszweck – Begriffe mit Komma, „-“ schließt aus</span>
+        <input type="text" id="fPurpose" placeholder="z. B. miete, rechnung, -storno">
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fcol wide"><span class="flabel">Kategorien</span><select id="fCats" multiple size="5"></select></div>
+      <div class="fcol wide"><span class="flabel">Buchungsarten</span><select id="fTypes" multiple size="5"></select></div>
+    </div>
+    <div class="fsec foot">
+      <div class="fcol">
+        <span class="flabel">Bedingungen verknüpfen</span>
+        <div class="seg" id="fModeSeg"><label><input type="radio" name="fmode" value="and" checked><span>UND</span></label><label><input type="radio" name="fmode" value="or"><span>ODER</span></label></div>
+      </div>
+      <div class="fcol grow">
+        <span class="flabel">Gespeicherte Suchen</span>
+        <div class="frow"><select id="fSlots" title="Gespeicherte Suchen"></select><input type="text" id="fSlotName" maxlength="40" placeholder="Name der Suche"><button id="fSave">Speichern</button><button id="fDel">Löschen</button></div>
+      </div>
+      <button id="fReset">Zurücksetzen</button>
+    </div>
+    <p class="note">Zeitraum gilt immer zusätzlich. Name, Verwendungszweck, Betrag, Richtung, Kategorie und Art werden mit UND (alle) oder ODER (mindestens eine) verknüpft. Mehrfachauswahl in Listen mit Strg/Cmd-Klick.</p>
   </details>
   <div id="empty" class="card" hidden>
     <h2>Willkommen</h2>
