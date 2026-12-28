@@ -101,6 +101,7 @@ export class AccountView {
     this.$('recDir').onchange=()=>this.renderRecurring();
     this.$('bankDir').onchange=()=>this.renderBank();
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
+    this.$('btnDiag').onclick=()=>this.diagnosticExtract();
     // Kategorie eines Empfängers/Absenders ändern
     this.$('payeeTable').addEventListener('change',e=>{
       const k=e.target.dataset.payee; if(k==null||this.readonly) return;
@@ -949,6 +950,23 @@ export class AccountView {
   }
 
   /* ---------- Export ---------- */
+  /**
+   * Diagnose-Auszug: nur Wertpapier-Buchungen, ohne IBAN, Gegenkonto, Verwendungszweck und Transaktions-ID.
+   * Zusätzlich die Herkunft (CSV/PDF) und eine laufende Nummer, damit doppelte Importe erkennbar sind.
+   */
+  diagnosticExtract(){
+    const f=this.$('diagFilter').value.trim().toLowerCase(), monthOnly=this.$('diagMonth').checked;
+    const logKind=new Map((this.account.log||[]).map(l=>[l.id,l.kind==='csv'?'CSV':'PDF '+(l.type||'')]));
+    const rows=this.all.filter(t=>['buy','sell','dividend','interest','other'].includes(t.kind)&&!/CARD|TRANSFER|INBOUND|OUTBOUND|BANK/i.test(t.type||''))
+      .filter(t=>!f||[t.symbol,t.name].join(' ').toLowerCase().includes(f));
+    if(!rows.length){ toast('Keine passenden Buchungen gefunden'); return; }
+    const num=x=>String(Math.round(x*1e6)/1e6).replace('.',',');
+    const cols=['nr','datum','kategorie','art','klasse','name','isin','stueck','kurs','betrag','gebuehr','steuer','herkunft'];
+    const lines=[cols.join(';'),...rows.map((t,i)=>[i+1,monthOnly?t.date.slice(0,7):t.date,t.category,t.type,t.assetClass,String(t.name).replace(/;/g,','),t.symbol,num(t.shares),num(t.price),num(t.amount),num(t.fee),num(t.tax),logKind.get(t.src)||'?'].join(';'))];
+    const out=this.$('diagOut'); out.hidden=false; out.value=lines.join('\n'); out.select();
+    toast(`${rows.length} Buchungen im Auszug – Text markiert, mit Strg+C kopieren`);
+  }
+
   exportCsv(){
     if(!this.all.length) return;
     const cols=Object.keys(this.all[0].raw);

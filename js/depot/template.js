@@ -225,6 +225,16 @@ export const VIEW_HTML = `<header>
       </div>
     </div>
     <div class="card mb">
+      <h3>Diagnose-Auszug ohne persönliche Daten</h3>
+      <p class="note">Für Fehlersuche: nur Wertpapier-Buchungen mit Datum, Art, Name, ISIN, Stück, Kurs, Betrag, Gebühr, Steuer und Herkunft (CSV/PDF). Nicht enthalten sind IBAN, Gegenkonto, Verwendungszweck, Transaktions-IDs, Kartenzahlungen und Überweisungen. Du kannst den Text vorher durchsehen und kürzen.</p>
+      <div class="row">
+        <label>Nur diese ISIN / dieser Name (optional)<br><input type="text" id="diagFilter" placeholder="z. B. LU1781541179"></label>
+        <label class="row"><input type="checkbox" id="diagMonth"> Datum nur Monat</label>
+        <button id="btnDiag">Auszug erstellen</button>
+      </div>
+      <textarea id="diagOut" class="diag" rows="8" readonly hidden></textarea>
+    </div>
+    <div class="card mb">
       <h3>Cash-Korrektur</h3>
       <div class="row">
         <label>Korrektur (€, auch negativ)<br><input type="number" id="cashAdj" step="0.01" value="0"></label>
