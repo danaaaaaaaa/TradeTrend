@@ -16,6 +16,14 @@ export class Analytics {
     if(ty==='BANK_OUT') return 'bankOut'; // Kontoauszug: Belastung
     return 'other';
   }
+  /**
+   * Steuerjahr einer Steuerbuchung: Nachträgliche Zinssteuer-Korrekturen ("Interest tax correction for May 2025 Payout") werden
+   * dem Jahr der ursprünglichen Auszahlung zugerechnet, nicht dem Buchungsjahr der Korrektur.
+   */
+  static taxYear(t){
+    const m=/tax correction for\s+\w+\s+(\d{4})\s+payout/i.exec(t.description||'');
+    return m?m[1]:t.year;
+  }
   /** Betrag der Transaktion als positive "Menge" je Art */
   static value(t){
     switch(t.kind){
@@ -65,7 +73,7 @@ export class Analytics {
     const s={count:this.tx.length,deposit:0,withdrawal:0,buy:0,sell:0,dividend:0,interest:0,card:0,bankIn:0,bankOut:0,fees:0,taxes:0,first:null,last:null};
     for(const t of this.tx){
       if(t.kind!=='other') s[t.kind]+=Analytics.value(t);
-      s.fees+=Math.abs(t.fee); s.taxes+=Math.abs(t.tax);
+      s.fees+=Math.abs(t.fee); s.taxes-=t.tax; // Steuer negativ = gezahlt, Erstattung/Korrektur positiv mindert die Summe
       if(!s.first||t.date<s.first) s.first=t.date;
       if(!s.last||t.date>s.last) s.last=t.date;
     }
@@ -174,7 +182,7 @@ export class Analytics {
       const y=m.get(t.year), v=Analytics.value(t);
       if(['deposit','withdrawal','buy','sell'].includes(t.kind)) y[t.kind]+=v;
       if(t.kind==='dividend'||t.kind==='interest') y.income+=v;
-      y.fees+=Math.abs(t.fee); y.taxes+=Math.abs(t.tax);
+      y.fees+=Math.abs(t.fee); y.taxes-=t.tax;
     }
     return [...m.values()].sort((a,b)=>a.year.localeCompare(b.year));
   }

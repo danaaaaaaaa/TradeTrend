@@ -225,7 +225,7 @@ export class AccountView {
     for(const f of files){
       const head=new TextDecoder().decode(await f.slice(0,8).arrayBuffer());
       if(head.startsWith('%PDF-')) pdf.push(f);
-      else if(/\.(csv|json|txt)$/i.test(f.name)||/^[\[{\uFEFF]|^datetime|^"?date/i.test(head)) data.push(f);
+      else if(/\.(csv|tsv|json|txt)$/i.test(f.name)||/^[\[{\uFEFF]|^datetime|^"?date/i.test(head)) data.push(f);
       else other.push(f.name);
     }
     if(other.length) toast(`Nicht unterstützt (übersprungen): ${other.slice(0,5).join(', ')}${other.length>5?' …':''}`);
@@ -705,8 +705,9 @@ export class AccountView {
     // Einzelposten: pot 'A' = Aktienverkäufe, 'G' = allgemeiner Topf (Dividenden, Zinsen, Fonds, Sonstiges)
     const add=(kind,date,name,gross,tf,pot)=>{ const net=gross*(1-tf); e.items.push({kind,date,name,gross,tf,net,pot}); if(pot==='A') e.potStock+=net; else e.potGeneral+=net; return net; };
     for(const t of this.all){
+      // alle Steuerbuchungen des Steuerjahres (Abzüge negativ, Erstattungen/Korrekturen positiv); Korrekturen zählen für das Jahr der Auszahlung
+      if(Analytics.taxYear(t)===year) e.taxPaid-=t.tax;
       if(t.year!==year) continue;
-      e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
       const k=t.symbol||t.name;
       // Vorabpauschale, wie sie Trade Republic selbst gebucht hat (Buchungsart PRE_DETERMINED_TAX_BASE), zum Abgleich mit der eigenen Berechnung
       if(/PRE_DETERMINED_TAX_BASE/i.test(t.type)) e.csvVorab.push({date:t.date,key:k,name:t.name||k,amount:t.amount,tax:t.tax});

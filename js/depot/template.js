@@ -235,4 +235,4 @@ export const VIEW_HTML = `<header>
   </section>
 </main>
 
-<input type="file" id="file" accept=".pdf,.csv,.json,application/pdf,text/csv,application/json" multiple hidden>`;
+<input type="file" id="file" accept=".pdf,.csv,.tsv,.json,application/pdf,text/csv,application/json" multiple hidden>`;

@@ -3,7 +3,9 @@ export class CsvParser {
   static parse(text){
     text = text.replace(/^\uFEFF/,'');
     const first = text.split(/\r?\n/,1)[0];
-    const delim = first.split(';').length > first.split(',').length ? ';' : ',';
+    // Trennzeichen: Tab (aus Tabellen kopiert), Semikolon oder Komma – das häufigste in der Kopfzeile
+    const cnt=ch=>first.split(ch).length;
+    const delim = [['\t',cnt('\t')],[';',cnt(';')],[',',cnt(',')]].sort((x,y)=>y[1]-x[1])[0][0];
     const rows=[]; let row=[], field='', quoted=false;
     for(let i=0;i<text.length;i++){
       const c=text[i];
@@ -25,6 +27,14 @@ export class CsvParser {
     return rows.map(r=>{ const o={}; header.forEach((h,i)=>o[h]=r[i]??''); return o; });
   }
 }
+
+/** Datum als yyyy-mm-dd: akzeptiert ISO (auch mit Uhrzeit) und deutsches Format dd.mm.yyyy (z. B. nach Bearbeitung in Excel) */
+CsvParser.isoDate=v=>{
+  const s=String(v||'').trim();
+  if(/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0,10);
+  const m=/^(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(s);
+  return m?`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:'';
+};
 
 export class Transaction {
   /**
@@ -48,7 +58,7 @@ export class Transaction {
     const d = new Date(dt);
     if(isNaN(d)) return null;
     const n = v => { const x=parseFloat(v); return isNaN(x)?0:x; };
-    const date = (raw.date || dt).slice(0,10);
+    const date = CsvParser.isoDate(raw.date) || d.toISOString().slice(0,10);
     // Eindeutiger Schlüssel: transaction_id, sonst Kombination aus Feldern
     const key = raw.transaction_id || ['x',raw.datetime,raw.type,raw.amount,raw.symbol||raw.name,raw.shares].join('|');
     return {

@@ -17,3 +17,10 @@ const r=an.realized(); assert.equal(r.length,1); near(r[0].gain,0);
 // Verkauf nach FIFO mit Gebühr
 an=new Analytics([mk({shares:10,price:10,amount:-100},0),mk({type:'SELL',shares:-5,price:20,amount:100,fee:-1},5)]); near(an.realized()[0].gain,100-1-50);
 console.log('Analytics-Tests bestanden');
+import { CsvParser } from '../js/depot/csv.js';
+assert.equal(Analytics.taxYear({description:'Interest tax correction for May 2025 Payout',year:'2026'}),'2025');
+assert.equal(Analytics.taxYear({description:'',year:'2026'}),'2026');
+assert.equal(CsvParser.isoDate('31.03.2026'),'2026-03-31'); assert.equal(CsvParser.isoDate('2021-02-04T10:00:00Z'),'2021-02-04');
+// Erstattung mindert die Steuersumme
+an=new Analytics([mk({type:'INTEREST_PAYMENT',tax:0.22,symbol:'',name:''}),mk({type:'DIVIDEND',amount:10,tax:-2})]); near(an.summary().taxes,1.78);
+console.log('Analytics-Zusatztests bestanden');
