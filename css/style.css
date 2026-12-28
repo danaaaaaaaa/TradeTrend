@@ -99,6 +99,7 @@ table.mt{margin-top:12px}
 .link{cursor:pointer;color:var(--accent);background:none;border:none;padding:0;box-shadow:none;font:inherit}
 .link:hover{background:none;text-decoration:underline}
 th.nosort{cursor:default}
+th.sortable{cursor:pointer;user-select:none}
 .tab.invisible{visibility:hidden}
 .histnote{margin:-4px 0 14px}
 td.wrap{white-space:normal;min-width:200px;font-size:12.5px}

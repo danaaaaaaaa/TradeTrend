@@ -46,7 +46,7 @@ export class AccountView {
       {label:'Name',val:p=>p.name.toLowerCase(),html:p=>`${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small>`},
       {label:'Status',val:p=>p.open?1:0,html:p=>`<span class="badge">${p.open?'offen':'geschlossen'}</span>`},
       {label:'Stück',right:1,val:p=>p.shares,html:p=>Fmt.num(p.shares),sum:p=>0,sumHtml:()=>''},
-      {label:'Ø Einstand',right:1,val:p=>p.avgBuy,html:p=>Fmt.eur(p.avgBuy)},
+      {label:'Einstand je Stück',right:1,val:p=>p.avg,html:p=>Fmt.eur(p.avg)},
       {label:'Aktueller Kurs',right:1,val:p=>p.price||0,html:p=>this.priceCell(p)},
       {label:'Einstand (offen)',right:1,val:p=>p.cost||0,html:p=>p.open?Fmt.eur(p.cost):'',sum:p=>p.cost||0,sumHtml:v=>Fmt.eur(v)},
       {label:'Marktwert',right:1,val:p=>p.value||0,html:p=>p.open?Fmt.eur(p.value):'',sum:p=>p.value||0,sumHtml:v=>Fmt.eur(v)},
@@ -191,6 +191,12 @@ export class AccountView {
       const v=parseFloat(e.target.value.replace(',','.'));
       if(isNaN(v)||v<=0) delete cfg.px[k]; else cfg.px[k]=v;
       this.persist(); this.render();
+    });
+    this.$('taxTable').addEventListener('click',e=>{
+      const th=e.target.closest('th[data-i]'); if(!th) return;
+      const i=+th.dataset.i, st=this.taxSort||(this.taxSort={i:0,dir:1});
+      this.taxSort=st.i===i?{i,dir:-st.dir}:{i,dir:i===0?1:-1}; // Zahlenspalten zuerst absteigend
+      this.drawTaxTable();
     });
     this.$('taxTable').addEventListener('change',e=>{
       const el=e.target, k=el.dataset.k; if(!k) return;
@@ -556,7 +562,8 @@ export class AccountView {
     const rows=pos.map(p=>{
       const k=p.symbol||p.name, r=byKey.get(k)||{}, realized=real.get(k)||0;
       const unreal=p.open?(r.gain||0):0;
-      return {...p,key:k,price:r.price,source:r.source,cost:r.cost||0,value:r.value||0,gain:r.gain||0,pct:r.pct||0,realized,total:unreal+realized+p.dividends};
+      const avg=p.open?(p.shares>0?(r.cost||0)/p.shares:0):p.avgBuy; // offen: Gesamteinstand / Stückzahl (inkl. durch Fusion übertragener Stücke)
+      return {...p,avg,key:k,price:r.price,source:r.source,cost:r.cost||0,value:r.value||0,gain:r.gain||0,pct:r.pct||0,realized,total:unreal+realized+p.dividends};
     });
     const sum=f=>rows.reduce((s,x)=>s+f(x),0);
     return {rows,missing:rows.filter(x=>x.open&&x.source==='letzter Handelskurs'),
@@ -809,32 +816,48 @@ export class AccountView {
     this.$('priceInfo').textContent=upd?`Kurse vom ${new Date(upd).toLocaleString('de-DE')}`:'Keine Kursdatei gefunden – Kurse manuell eintragen';
 
     const an=new Analytics(this.all), lotsMap=an.lots();
-    const rows=an.positions().filter(p=>p.open).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{
+    // Zeilen als Objekte (Anzeige + Sortierwerte), damit die Tabelle nach jeder Spalte sortierbar ist
+    this.taxRows=an.positions().filter(p=>p.open).map(p=>{
       const k=p.symbol||p.name, lots=lotsMap.get(k)||[];
-      const shares=lots.reduce((s,l)=>s+l.shares,0), cost=lots.reduce((s,l)=>s+l.shares*l.cost,0);
+      const shares=lots.reduce((s,l)=>s+l.shares,0), cost=lots.reduce((s,l)=>s+l.shares*l.cost,0), avg=shares?cost/shares:0;
       const auto=this.prices.get(k), manual=cfg.px[k], price=manual??(auto&&auto.price);
       const tf=cfg.tf[k]??TaxCalculator.defaultTf(p.assetClass);
       const opts=TaxCalculator.TF_OPTIONS.map(([v,l])=>`<option value="${v}" ${v===tf?'selected':''}>${l}</option>`).join('');
       const src=manual?'<span class="badge" title="manuell">manuell</span> ':(auto?'':'');
-      let cells=`<td>${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small></td>
+      let html=`<td>${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small></td>
         <td><select class="tf" data-k="${Fmt.esc(k)}">${opts}</select></td>
         <td class="r">${Fmt.num(shares)}</td>
         <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
-        <td class="r">${Fmt.eur(cost)}</td>`;
-      if(!price) return `<tr>${cells}<td class="r muted" colspan="5">Kurs fehlt</td></tr>`;
+        <td class="r">${Fmt.eur(cost)}</td>
+        <td class="r">${Fmt.eur(avg)}</td>`;
+      const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null];
+      if(!price) return {vals,html:`<tr>${html}<td class="r muted" colspan="5">Kurs fehlt</td></tr>`};
       const stockPos=this.isStockKey(k), gain=shares*price-cost, plan=calc.plan(lots,price,tf,stockPos);
       const noGain=plan.all&&plan.gain<=0;
-      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain;
-      cells+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
+      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain, taxv=calc.tax(gain,tf,stockPos);
+      html+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
         <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
         <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
         <td class="r">${Fmt.eur(realized*(1-tf))}</td>
-        <td class="r">${Fmt.eur(calc.tax(gain,tf,stockPos))}</td>`;
-      return `<tr>${cells}</tr>`;
+        <td class="r">${Fmt.eur(taxv)}</td>`;
+      vals.splice(6,5,gain,sell,sellAmt,realized*(1-tf),taxv);
+      return {vals,html:`<tr>${html}</tr>`};
     });
-    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
-    this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,i)=>`<th class="${i>1?'r':''} nosort">${h}</th>`).join('')+'</tr></thead><tbody>'+
-      (rows.join('')||'<tr><td colspan="10" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
+    this.drawTaxTable();
+  }
+
+  /** Positionstabelle der Steuerberechnung zeichnen; Klick auf eine Überschrift sortiert auf-/absteigend */
+  drawTaxTable(){
+    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Einstand je Stück','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
+    const st=this.taxSort||(this.taxSort={i:0,dir:1}), i=st.i;
+    // Zeilen ohne Wert (z. B. fehlender Kurs) stehen immer am Ende
+    const rows=[...(this.taxRows||[])].sort((a,b)=>{
+      const x=a.vals[i], y=b.vals[i];
+      if(x==null&&y==null) return 0; if(x==null) return 1; if(y==null) return -1;
+      return (x>y?1:x<y?-1:0)*st.dir;
+    });
+    this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,n)=>`<th data-i="${n}" class="${n>1?'r':''} sortable">${h}${n===i?(st.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr></thead><tbody>'+
+      (rows.map(r=>r.html).join('')||'<tr><td colspan="11" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
   }
 
   /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */
