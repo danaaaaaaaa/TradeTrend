@@ -709,7 +709,7 @@ export class AccountView {
       e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
       const k=t.symbol||t.name;
       // Vorabpauschale, wie sie Trade Republic selbst gebucht hat (Buchungsart PRE_DETERMINED_TAX_BASE), zum Abgleich mit der eigenen Berechnung
-      if(/PRE_DETERMINED_TAX_BASE/i.test(t.type)) e.csvVorab.push({date:t.date,name:t.name||k,amount:t.amount,tax:t.tax});
+      if(/PRE_DETERMINED_TAX_BASE/i.test(t.type)) e.csvVorab.push({date:t.date,key:k,name:t.name||k,amount:t.amount,tax:t.tax});
       // Buchungsarten, die die App nicht auswertet, aber Steuer enthalten, sichtbar machen
       else if(t.kind==='other'&&Math.abs(t.tax)>0.005) e.csvOther.set(t.type||'?',(e.csvOther.get(t.type||'?')||0)-t.tax);
       if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=add('Dividende/Ausschüttung',t.date,t.name||k,t.amount,tfOf(k),'G'); }
@@ -772,8 +772,14 @@ export class AccountView {
     let h='';
     if(e.csvVorab.length){
       h+=`<p class="note"><b>Vorabpauschale laut CSV (PRE_DETERMINED_TAX_BASE):</b> ${e.csvVorab.length} Buchung(en), Summe Betrag ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.amount,0))}, Summe Steuer ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.tax,0))}. `+
-        `Zum Vergleich die eigene Berechnung für ${e.vorabYear}: ${Fmt.eur(e.vorab)} brutto. </p><ul class="issues">${e.csvVorab.map(x=>`<li>${Fmt.date(x.date)} ${Fmt.esc(x.name)}: Betrag ${Fmt.eur(x.amount)}, Steuer ${Fmt.eur(x.tax)}</li>`).join('')}</ul>`;
+        `Die CSV nennt nur die abgeführte Steuer, nicht die Bemessungsgrundlage. Aus der Steuer ergibt sich (bei ${this.taxCfg.church?'eingestellter':'keiner'} Kirchensteuer, ${Fmt.num(new TaxCalculator(0,0,this.taxCfg.church).rate*100,3)} %) eine steuerpflichtige Vorabpauschale von mindestens ${Fmt.eur(-e.csvVorab.reduce((s,x)=>s+x.tax,0)/new TaxCalculator(0,0,this.taxCfg.church).rate)}; die eigene Berechnung für ${e.vorabYear} ergibt ${Fmt.eur(e.vorabNet)} nach Teilfreistellung (${Fmt.eur(e.vorab)} brutto). `+
+        `Eine Buchung mit Steuer ungleich 0 zeigt zugleich, dass der Freibetrag bei der Bank zu diesem Zeitpunkt bereits aufgebraucht war. </p><ul class="issues">${e.csvVorab.map(x=>`<li>${Fmt.date(x.date)} ${Fmt.esc(x.name)}: Betrag ${Fmt.eur(x.amount)}, Steuer ${Fmt.eur(x.tax)}</li>`).join('')}</ul>`;
     }
+    // Abgleich je Fonds: Gibt es eine Buchung in der CSV, wo die eigene Berechnung 0 ergibt (oder umgekehrt)?
+    const own=new Set(e.items.filter(i=>i.kind.startsWith('Vorabpauschale')).map(i=>i.name)), csv=new Set(e.csvVorab.map(x=>x.key));
+    const onlyCsv=[...csv].filter(k=>!own.has(k)), onlyOwn=[...own].filter(k=>!csv.has(k));
+    if(csv.size&&(onlyCsv.length||onlyOwn.length)) h+=`<p class="note"><span class="neg">Abweichung bei der Vorabpauschale:</span>`+
+      (onlyCsv.length?` In der CSV gebucht, aber nicht berechnet: ${Fmt.esc(onlyCsv.join(', '))}.`:'')+(onlyOwn.length?` Berechnet, aber nicht in der CSV gebucht: ${Fmt.esc(onlyOwn.join(', '))}.`:'')+`</p>`;
     if(e.csvOther.size) h+=`<p class="note">Steuer in nicht ausgewerteten Buchungsarten: ${[...e.csvOther].map(([k,v])=>`${Fmt.esc(k)} ${Fmt.eur(v)}`).join(', ')}.</p>`;
     if(e.taxPaid>0.005){
       const exp=e.net-e.cap;
