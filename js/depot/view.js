@@ -775,7 +775,7 @@ export class AccountView {
     if(e.csvVorab.length){
       h+=`<p class="note"><b>Vorabpauschale laut CSV (PRE_DETERMINED_TAX_BASE):</b> ${e.csvVorab.length} Buchung(en), Summe Betrag ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.amount,0))}, Summe Steuer ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.tax,0))}. `+
         `Die CSV nennt nur die abgeführte Steuer, nicht die Bemessungsgrundlage. Aus der Steuer ergibt sich (bei ${this.taxCfg.church?'eingestellter':'keiner'} Kirchensteuer, ${Fmt.num(new TaxCalculator(0,0,this.taxCfg.church).rate*100,3)} %) eine steuerpflichtige Vorabpauschale von mindestens ${Fmt.eur(-e.csvVorab.reduce((s,x)=>s+x.tax,0)/new TaxCalculator(0,0,this.taxCfg.church).rate)}; die eigene Berechnung für ${e.vorabYear} ergibt ${Fmt.eur(e.vorabNet)} nach Teilfreistellung (${Fmt.eur(e.vorab)} brutto). `+
-        `Eine Buchung mit Steuer ungleich 0 zeigt zugleich, dass der Freibetrag bei der Bank zu diesem Zeitpunkt bereits aufgebraucht war. </p><ul class="issues">${e.csvVorab.map(x=>`<li>${Fmt.date(x.date)} ${Fmt.esc(x.name)}: Betrag ${Fmt.eur(x.amount)}, Steuer ${Fmt.eur(x.tax)}</li>`).join('')}</ul>`;
+        `Achtung: Trade Republic bucht die Steuer teils zunächst ab und erstattet sie kurz danach per TAX_OPTIMIZATION (Freistellungsauftrag); maßgeblich ist daher die Netto-Summe aller Steuerbuchungen. </p><ul class="issues">${e.csvVorab.map(x=>`<li>${Fmt.date(x.date)} ${Fmt.esc(x.name)}: Betrag ${Fmt.eur(x.amount)}, Steuer ${Fmt.eur(x.tax)}</li>`).join('')}</ul>`;
     }
     // Abgleich je Fonds: Gibt es eine Buchung in der CSV, wo die eigene Berechnung 0 ergibt (oder umgekehrt)?
     const own=new Set(e.items.filter(i=>i.kind.startsWith('Vorabpauschale')).map(i=>i.name)), csv=new Set(e.csvVorab.map(x=>x.key));

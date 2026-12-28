@@ -1,4 +1,5 @@
 import { DepotHistory } from './history.js';
+import { Analytics } from './analytics.js';
 
 export class TaxCalculator {
   static SOLI = 0.055;
@@ -44,7 +45,7 @@ export class TaxCalculator {
 export class VorabCalculator {
   // Basiszins laut BMF-Schreiben (2022: negativ, keine Vorabpauschale)
   static BASISZINS = {2023:0.0255, 2024:0.0229, 2025:0.0253, 2026:0.032};
-  constructor(tx,priceService){ this.tx=tx; this.prices=priceService; }
+  constructor(tx,priceService){ this.tx=tx; this.prices=priceService; this.an=new Analytics(tx); }
   /**
    * Vorabpauschale eines Kalenderjahres für eine Position, brutto (vor Teilfreistellung):
    * min(Basisertrag, Wertsteigerung + Ausschüttungen) - Ausschüttungen, nicht unter 0.
@@ -55,8 +56,23 @@ export class VorabCalculator {
     const z=VorabCalculator.BASISZINS[year]; if(z==null) return null;
     const DAY=86400000, start=Date.UTC(year,0,1), end=Date.UTC(year+1,0,1)-1;
     const trades=this.tx.filter(t=>(t.kind==='buy'||t.kind==='sell')&&(t.symbol||t.name)===key&&t.shares).sort((a,b)=>a.ts-b.ts);
+    // Fusionen/Tausch als Zu-/Abgang mit dem Datum des ältesten Kaufs (steuerneutral, Anschaffungsdatum bleibt)
+    const events=[...trades];
+    for(const g of this.an.transferGroups||[]){
+      const net=g.nets.get(key); if(!net) continue;
+      const olds=[...g.nets].filter(([k,v])=>v<0).map(([k])=>k);
+      const oldest=Math.min(g.ts,...this.tx.filter(x=>x.kind==='buy'&&olds.includes(x.symbol||x.name)&&x.ts<g.ts).map(x=>x.ts));
+      events.push({xfer:true,ts:g.ts,net,origin:oldest});
+    }
+    events.sort((a,b)=>a.ts-b.ts);
     const lots=[]; let last0=null, firstIn=null, last1=null;
-    for(const t of trades){
+    for(const t of events){
+      if(t.xfer){
+        if(t.ts>end) break;
+        if(t.net>0) lots.push({shares:t.net,ts:t.origin});
+        else { let rest=-t.net; while(rest>1e-9&&lots.length){ const take=Math.min(lots[0].shares,rest); lots[0].shares-=take; rest-=take; if(lots[0].shares<=1e-9) lots.shift(); } }
+        continue;
+      }
       if(t.ts>end) break;
       const sh=Math.abs(t.shares), px=Math.abs(t.amount)/sh;
       if(t.ts<start) last0=px; else if(firstIn==null) firstIn=px;

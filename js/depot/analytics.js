@@ -36,6 +36,7 @@ export class Analytics {
     this.tx = tx;
     this.tx.forEach(t=>{ t.kind = Analytics.kind(t); });
     this.pairSplitBuys();
+    this.prepareTransfers();
   }
 
   /**
@@ -52,6 +53,50 @@ export class Analytics {
       const m=open.filter(s=>(s.symbol||s.name)===k&&s.costAmt==null&&Math.abs(s.ts-p.ts)<=5*86400000)
                   .sort((x,y)=>Math.abs(x.ts-p.ts)-Math.abs(y.ts-p.ts))[0];
       if(m){ m.costAmt=Math.abs(p.amount); p.skipCost=true; }
+    }
+    // IPO-Zeichnung (Buchungsart IPO_SUBSCRIPTION): Zeichnungsbetrag und spätere Rückzahlung nicht zugeteilter Stücke ergeben
+    // zusammen die Anschaffungskosten der zugeteilten Stücke (Betrag + Gebühr, netto)
+    const ipo=new Map();
+    this.tx.filter(t=>/IPO_SUBSCRIPTION/i.test(t.type||'')&&(t.symbol||t.name)).forEach(t=>{ const k=t.symbol||t.name; ipo.set(k,(ipo.get(k)||0)+t.amount+t.fee); });
+    for(const [k,net] of ipo){
+      const m=open.find(s=>(s.symbol||s.name)===k&&s.costAmt==null);
+      if(m&&net<0) m.costAmt=-net-Math.abs(m.fee); // Gebühr der Kaufzeile addiert costOf selbst
+    }
+  }
+
+  /**
+   * Fondsfusionen und Tausch (Buchungsart MERGER / TAX_EXCHANGE / TAX_EXCHANGE_CANCELLED in der Kategorie CORPORATE_ACTION):
+   * Die Stückzahlen wechseln von einer ISIN zur anderen, die Anschaffungskosten gehen steuerneutral mit.
+   * Zeilen desselben Tages werden je ISIN saldiert (Stornos und Wiederholungen heben sich auf) und als Gruppe verarbeitet.
+   */
+  prepareTransfers(){
+    this.tx.forEach(t=>{ delete t.xfer; });
+    const rows=this.tx.filter(t=>t.category==='CORPORATE_ACTION'&&/^(MERGER|TAX_EXCHANGE|TAX_EXCHANGE_CANCELLED)$/i.test(t.type||'')&&Math.abs(t.shares)>0&&(t.symbol||t.name));
+    const groups=new Map();
+    for(const t of rows){
+      if(!groups.has(t.date)) groups.set(t.date,{date:t.date,ts:t.ts,nets:new Map(),first:t});
+      const g=groups.get(t.date), k=t.symbol||t.name;
+      g.nets.set(k,(g.nets.get(k)||0)+t.shares);
+      Object.defineProperty(t,'xfer',{value:g,configurable:true,writable:true,enumerable:false}); // nicht enumerierbar: wird nicht mit gespeichert
+    }
+    for(const g of groups.values()) for(const [k,v] of [...g.nets]) if(Math.abs(v)<1e-4) g.nets.delete(k);
+    this.transferGroups=[...groups.values()];
+  }
+
+  /** Verarbeitet eine Übertragungsgruppe auf den Lots: Abgänge nach FIFO, Kosten gehen anteilig auf die Zugänge über */
+  static applyTransfer(lots,g){
+    let cost=0, oldest=null, ins=0;
+    for(const [k,net] of g.nets){
+      if(net<0){
+        const q=lots.get(k)||[]; let rest=-net;
+        while(rest>1e-9&&q.length){ const take=Math.min(q[0].shares,rest); cost+=take*q[0].cost; if(q[0].ts!=null&&(oldest==null||q[0].ts<oldest)) oldest=q[0].ts; q[0].shares-=take; rest-=take; if(q[0].shares<=1e-9) q.shift(); }
+      } else ins+=net;
+    }
+    if(ins<=0) return;
+    for(const [k,net] of g.nets){
+      if(net<=0) continue;
+      if(!lots.has(k)) lots.set(k,[]);
+      lots.get(k).push({shares:net,cost:cost/ins,ts:oldest??g.ts});
     }
   }
 
@@ -108,28 +153,35 @@ export class Analytics {
     for(const t of this.tx){
       if(!['buy','sell','dividend'].includes(t.kind)) continue;
       const k=t.symbol||t.name; if(!k) continue;
-      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,buyAmt:0,costAmt:0,sellAmt:0,dividends:0});
+      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,xferIn:0,xferOut:0,buyAmt:0,costAmt:0,sellAmt:0,dividends:0});
       const p=map.get(k);
       if(t.kind==='buy'){ p.buyShares+=Math.abs(t.shares); p.buyAmt+=Math.abs(t.amount); p.costAmt+=Analytics.costOf(t)-Math.abs(t.fee); if(t.assetClass) p.assetClass=t.assetClass; }
       else if(t.kind==='sell'){ p.sellShares+=Math.abs(t.shares); p.sellAmt+=Math.abs(t.amount); }
       else p.dividends+=t.amount;
     }
+    // Fusionen/Tausch: Stückzahlen wechseln die ISIN (Einstand wandert mit, siehe lots())
+    for(const g of this.transferGroups||[]) for(const [k,net] of g.nets){
+      if(!map.has(k)){ const r=this.tx.find(x=>(x.symbol||x.name)===k); map.set(k,{name:r?.name||k,symbol:r?.symbol||'',assetClass:r?.assetClass||'',buyShares:0,sellShares:0,xferIn:0,xferOut:0,buyAmt:0,costAmt:0,sellAmt:0,dividends:0}); }
+      const p=map.get(k); if(net>0) p.xferIn+=net; else p.xferOut-=net;
+    }
     return [...map.values()].map(p=>({...p,
-      shares:p.buyShares-p.sellShares,
+      shares:p.buyShares-p.sellShares+p.xferIn-p.xferOut,
       avgBuy:p.buyShares?p.costAmt/p.buyShares:0, // inkl. Zuteilungen/zugeordneter Zahlungen, ohne Gebühren
       netInvested:p.buyAmt-p.sellAmt,
-      open:(p.buyShares-p.sellShares)>1e-6}));
+      open:(p.buyShares-p.sellShares+p.xferIn-p.xferOut)>1e-6}));
   }
   /** FIFO-Lots je Position: offene Restbestände mit Einstandskurs je Stück (tx muss zeitlich sortiert sein) */
   lots(){
     const map=new Map();
+    const done=new Set();
     for(const t of this.tx){
+      if(t.xfer){ if(!done.has(t.xfer)){ done.add(t.xfer); Analytics.applyTransfer(map,t.xfer); } continue; }
       if(t.kind!=='buy'&&t.kind!=='sell') continue;
       const k=t.symbol||t.name, sh=Math.abs(t.shares);
       if(!k||!sh) continue;
       if(!map.has(k)) map.set(k,[]);
       const q=map.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh,ts:t.ts}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh; // Verkauf: älteste Lots zuerst abbauen
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
@@ -144,14 +196,15 @@ export class Analytics {
    * incomplete=true: Der Verkauf übersteigt die Käufe in der CSV (Historie unvollständig) – Einstand dann zu niedrig.
    */
   realized(){
-    const lots=new Map(), out=[];
+    const lots=new Map(), out=[], done=new Set();
     for(const t of this.tx){
+      if(t.xfer){ if(!done.has(t.xfer)){ done.add(t.xfer); Analytics.applyTransfer(lots,t.xfer); } continue; }
       if(t.kind!=='buy'&&t.kind!=='sell') continue;
       const k=t.symbol||t.name, sh=Math.abs(t.shares);
       if(!k||!sh) continue;
       if(!lots.has(k)) lots.set(k,[]);
       const q=lots.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh,ts:t.ts}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh, cost=0;
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
