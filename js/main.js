@@ -1,6 +1,7 @@
 import { $, Fmt } from './util.js';
 import { VaultDb } from './db.js';
 import { AccountManager } from './accounts.js';
+import { Crypto } from './crypto.js';
 import { LockScreen, IdleLock } from './lock.js';
 import { LegacyMigration } from './legacy.js';
 import { StartPage } from './start.js';
@@ -12,10 +13,11 @@ import { PdfImporter } from './pdf/importer.js';
 
 /** Einstieg: Sperrbildschirm -> Startseite (Konten) -> Konto-Ansicht */
 class App {
+  static IDLE_MINUTES=15; // Sperre nach so vielen Minuten ohne Eingabe; gilt auch über Neuladen (F5) hinweg
   constructor(){
     this.root=$('app'); this.db=new VaultDb(); this.manager=new AccountManager(this.db);
     this.prices=new PriceService(); this.importer=new PdfImporter(); this.view=null;
-    this.idle=new IdleLock(10,()=>this.lock());
+    this.idle=new IdleLock(App.IDLE_MINUTES,()=>this.lock(),()=>this.touchSession());
   }
 
   async init(){
@@ -35,8 +37,12 @@ class App {
   async unlock(){
     this.closeView(); this.root.innerHTML='';
     const meta=await this.db.getMeta();
-    const r=await new LockScreen(this.root,this.db).show(meta);
-    if(r.reset) return this.unlock();
+    let r=await this.restoreSession(meta); // F5: Sitzung fortsetzen, solange sie nicht abgelaufen ist
+    if(!r){
+      r=await new LockScreen(this.root,this.db).show(meta);
+      if(r.reset) return this.unlock();
+      await this.startSession(r.key);
+    }
     await this.manager.load(r.key,r.meta);
     const migrated=await LegacyMigration.run(this.manager).catch(e=>{ console.warn('Migration',e); return null; });
     this.idle.start();
@@ -44,7 +50,24 @@ class App {
     if(migrated){ const {toast}=await import('./util.js'); toast('Bisherige Daten wurden verschlüsselt in das Konto „Mein Depot“ übernommen.'); }
   }
 
-  lock(){ this.idle.stop(); this.closeView(); this.manager.lock(); this.unlock(); }
+  /** Sitzung merken: der (nicht auslesbare) Schlüssel liegt im Browser-Speicher, das Tab-Flag bindet sie an dieses Tab */
+  async startSession(key){
+    try{ sessionStorage.setItem('tt-tab','1'); await this.db.setSession({key,lastActive:Date.now()}); }catch(e){ console.warn('Sitzung',e); }
+  }
+  touchSession(){ if(this.manager.key) this.db.setSession({key:this.manager.key,lastActive:Date.now()}).catch(()=>{}); }
+
+  /** Liefert {key,meta}, wenn in diesem Tab noch eine gültige, nicht abgelaufene Sitzung besteht */
+  async restoreSession(meta){
+    try{
+      if(!meta||!sessionStorage.getItem('tt-tab')) return null;
+      const s=await this.db.getSession();
+      if(s&&s.key&&Date.now()-s.lastActive<App.IDLE_MINUTES*60000&&await Crypto.matches(s.key,meta)) return {key:s.key,meta};
+    }catch(e){ console.warn('Sitzung',e); }
+    await this.db.clearSession().catch(()=>{}); sessionStorage.removeItem('tt-tab');
+    return null;
+  }
+
+  lock(){ sessionStorage.removeItem('tt-tab'); this.db.clearSession().catch(()=>{}); this.idle.stop(); this.closeView(); this.manager.lock(); this.unlock(); }
 
   closeView(){ if(this.view){ this.view.destroy(); this.view=null; } }
 

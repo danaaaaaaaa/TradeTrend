@@ -65,9 +65,11 @@ export class LockScreen {
 
 /** Automatische Sperre nach Inaktivität (nicht während eines laufenden Imports) */
 export class IdleLock {
-  constructor(minutes,onIdle){ this.ms=minutes*60000; this.onIdle=onIdle; this.busy=false; this.timer=null; this.active=false;
+  constructor(minutes,onIdle,onActivity){ this.ms=minutes*60000; this.onIdle=onIdle; this.onActivity=onActivity; this.lastPing=0; this.busy=false; this.timer=null; this.active=false;
     ['pointerdown','keydown','scroll'].forEach(ev=>addEventListener(ev,()=>this.reset(),{passive:true})); }
   start(){ this.active=true; this.reset(); }
   stop(){ this.active=false; clearTimeout(this.timer); }
-  reset(){ if(!this.active) return; clearTimeout(this.timer); this.timer=setTimeout(()=>{ if(this.busy) this.reset(); else this.onIdle(); },this.ms); }
+  reset(){ if(!this.active) return; clearTimeout(this.timer);
+    const now=Date.now(); if(this.onActivity&&now-this.lastPing>15000){ this.lastPing=now; this.onActivity(); } /* höchstens alle 15 s melden */
+    this.timer=setTimeout(()=>{ if(this.busy) this.reset(); else this.onIdle(); },this.ms); }
 }

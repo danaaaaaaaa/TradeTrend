@@ -40,7 +40,7 @@ export class StartPage {
           <div class="row"><button id="btnPw">Passwort ändern</button><button id="btnBackup">Verschlüsseltes Backup laden</button><button id="btnRestore">Backup einspielen</button></div>
           <form id="pwForm" class="row mt" hidden autocomplete="off"><input type="password" name="p1" placeholder="Neues Passwort (mind. 10 Zeichen)" autocomplete="new-password" required><input type="password" name="p2" placeholder="Wiederholen" autocomplete="new-password" required><button class="primary" type="submit">Speichern</button></form>
           <form id="restoreForm" class="row mt" hidden autocomplete="off"><input type="file" name="f" accept=".json,application/json" required><input type="password" name="p" placeholder="Passwort des Backups" autocomplete="off" required><button class="primary" type="submit">Einspielen</button></form>
-          <p class="note m0">Das Backup enthält nur verschlüsselte Daten und ist ohne Passwort wertlos. Die automatische Sperre greift nach 10 Minuten Inaktivität.</p>
+          <p class="note m0">Das Backup enthält nur verschlüsselte Daten und ist ohne Passwort wertlos. Die automatische Sperre greift nach 15 Minuten Inaktivität; ein Neuladen (F5) verlangt das Passwort nicht erneut.</p>
         </div>
       </main>`;
     this.bind();

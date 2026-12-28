@@ -45,6 +45,11 @@ export class Crypto {
     catch(e){ return null; }
   }
 
+  /** Prüft, ob ein (wiederhergestellter) Schlüssel zum Tresor passt */
+  static async matches(key,meta){
+    try{ return (await Crypto.decrypt(key,meta.verifier,'verifier'))===Crypto.VERIFIER_TEXT; }catch(e){ return false; }
+  }
+
   /** Bytes <-> Base64 (für Backup-Dateien) */
   static b64(u8){ let s=''; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode(...u8.subarray(i,i+0x8000)); return btoa(s); }
   static unb64(s){ return Uint8Array.from(atob(s),c=>c.charCodeAt(0)); }

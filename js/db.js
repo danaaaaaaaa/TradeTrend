@@ -28,6 +28,10 @@ export class VaultDb {
 
   getMeta(){ return this._tx(['meta'],'readonly',s=>s.meta.get('vault')); }
   setMeta(meta){ return this._tx(['meta'],'readwrite',s=>{ s.meta.put(meta,'vault'); }); }
+  /** Sitzung (nicht auslesbarer Schlüssel + letzte Aktivität): übersteht F5, wird bei Sperre/Zeitablauf gelöscht */
+  getSession(){ return this._tx(['meta'],'readonly',s=>s.meta.get('session')); }
+  setSession(sess){ return this._tx(['meta'],'readwrite',s=>{ s.meta.put(sess,'session'); }); }
+  clearSession(){ return this._tx(['meta'],'readwrite',s=>{ s.meta.delete('session'); }); }
   getAccountRecords(){ return this._tx(['accounts'],'readonly',s=>s.accounts.getAll()); }
   putAccountRecord(rec){ return this._tx(['accounts'],'readwrite',s=>{ s.accounts.put(rec); }); }
   deleteAccountRecord(id){ return this._tx(['accounts'],'readwrite',s=>{ s.accounts.delete(id); }); }
@@ -35,7 +39,7 @@ export class VaultDb {
   /** Meta und alle Konten atomar ersetzen (Passwortwechsel, Backup-Import) */
   replaceAll(meta,records){
     return this._tx(['meta','accounts'],'readwrite',s=>{
-      s.meta.put(meta,'vault'); s.accounts.clear(); records.forEach(r=>s.accounts.put(r));
+      s.meta.put(meta,'vault'); s.meta.delete('session'); s.accounts.clear(); records.forEach(r=>s.accounts.put(r));
     });
   }
   /** Alles löschen (Tresor zurücksetzen) */
