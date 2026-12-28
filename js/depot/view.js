@@ -591,10 +591,10 @@ export class AccountView {
     const d=this.prices.data||{}, err=(d.errors||{})[key];
     if(Array.isArray(d.listed)){
       if(!d.listed.includes(key)) return 'Die ISIN steht nicht in data/isins.txt (oder die Liste wurde noch nicht verarbeitet).';
-      if(err) return `Die ISIN steht in der Liste, der Abruf schlug aber fehl: ${err}. Trage in data/isins.txt hinter der ISIN den Yahoo-Ticker ein (Beispiel: ${key} XDEM.DE) oder gib den Kurs hier von Hand ein.`;
+      if(err) return `Die ISIN steht in der Liste, der Abruf schlug aber fehl: ${err}. Trage in data/isins.txt hinter der ISIN den Yahoo-Ticker ein (Format: ${key} TICKER) oder gib den Kurs hier von Hand ein.`;
       return 'Die ISIN steht in der Liste, es liegt aber noch kein Kurs vor – die Aktualisierung läuft werktags bzw. manuell unter Actions.';
     }
-    if(err) return `Abruf fehlgeschlagen: ${err}. Ticker in data/isins.txt hinter die ISIN schreiben (Beispiel: ${key} XDEM.DE).`;
+    if(err) return `Abruf fehlgeschlagen: ${err}. Ticker in data/isins.txt hinter die ISIN schreiben (Format: ${key} TICKER).`;
     return 'Es liegt kein Kurs vor (ISIN fehlt in data/isins.txt oder die Aktualisierung hat noch nicht stattgefunden).';
   }
 
@@ -839,7 +839,7 @@ export class AccountView {
 
   /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */
   exportIsins(){
-    const pos=new Analytics(this.all).positions().filter(p=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(p.symbol));
+    const pos=new Analytics(this.all).positions().filter(p=>p.open&&/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(p.symbol)); // nur offene Positionen: geschlossene/fusionierte ISINs liefern oft falsche Kurse
     const seen=new Set(), isins=pos.filter(p=>!seen.has(p.symbol)&&seen.add(p.symbol));
     if(!isins.length){ toast('Keine ISINs in den Positionen gefunden'); return; }
     // Name als Kommentar: dient dem Kursabruf als Ersatzsuche, falls die ISIN bei Yahoo nicht gefunden wird

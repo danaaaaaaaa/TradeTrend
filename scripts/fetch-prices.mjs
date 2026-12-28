@@ -20,7 +20,7 @@ async function getJson(url) {
 
 /**
  * Liest die ISIN-Liste. Zeilenformat: ISIN [TICKER]  # Name
- *  - TICKER (optional) erzwingt das Yahoo-Symbol, z. B. "LU0635178014 XDEM.DE", falls Yahoo die ISIN nicht findet.
+ *  - TICKER (optional) erzwingt das Yahoo-Symbol, z. B. "IE00B4L5Y983 EUNL.DE", falls Yahoo die ISIN nicht findet.
  *  - Der Name im Kommentar dient als Ersatzsuche, wenn die ISIN-Suche nichts liefert.
  */
 async function readIsins() {
@@ -94,7 +94,7 @@ async function dataForIsin(isin, hint = {}) {
   // Reihenfolge: fester Ticker aus der Liste, Suche nach ISIN, Ersatzsuche nach Name
   let cands = hint.ticker ? [{ symbol: hint.ticker }] : await search(isin);
   if (!cands.length && hint.name) cands = await search(hint.name);
-  if (!cands.length) throw new Error('kein Ticker bei Yahoo gefunden – in data/isins.txt ISIN und Ticker hinterlegen, z. B. "' + isin + ' XDEM.DE"');
+  if (!cands.length) throw new Error('kein Ticker bei Yahoo gefunden – in data/isins.txt ISIN und Ticker hinterlegen, z. B. "' + isin + ' ABCD.DE"');
   const rank = x => { const i = EUR_SUFFIX.findIndex(e => x.symbol.endsWith(e)); return i < 0 ? 99 : i; };
   cands.sort((a, b) => rank(a) - rank(b));
   let lastErr;
@@ -104,6 +104,11 @@ async function dataForIsin(isin, hint = {}) {
       const price = { price: +q.price.toFixed(4), currency: 'EUR', symbol: c.symbol, name: q.name, asOf: new Date((q.time || Date.now() / 1000) * 1000).toISOString(), converted: !!q.converted };
       let hist = null, histError = null;
       try { hist = { symbol: c.symbol, ...(await history(c.symbol)) }; } catch (e) { histError = e.message; }
+      // Kein Verlauf beim Kurs-Ticker: weitere Börsenplätze derselben ISIN probieren
+      if (!hist) for (const alt of cands.filter(x => x.symbol !== c.symbol).slice(0, 4)) {
+        try { hist = { symbol: alt.symbol, ...(await history(alt.symbol)) }; histError = null; break; } catch (e) { /* nächster Kandidat */ }
+        await sleep(200);
+      }
       return { price, hist, histError };
     } catch (e) { lastErr = e; await sleep(300); }
   }

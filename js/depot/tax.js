@@ -86,7 +86,19 @@ export class VorabCalculator {
     const series=this.prices.series(key);
     const h0=series?DepotHistory.lookup(series,Math.floor(start/DAY)):null, h1=series?DepotHistory.lookup(series,Math.floor(end/DAY)):null;
     const approx=h0==null||h1==null; // sonst Kurse aus Wochenverlauf
-    const P0=h0??last0??firstIn, P1=h1??last1;
+    // Kein Kurs zum 1.1. (Fonds erst durch Fusion/Tausch entstanden): Kurs der alten ISIN mal Umtauschverhältnis als Näherung
+    let proxy0=null;
+    if(h0==null&&last0==null){
+      for(const g of this.an.transferGroups||[]){
+        const net=g.nets.get(key); if(!(net>0)||g.ts<start) continue;
+        const old=[...g.nets].filter(([k,v])=>v<0); if(!old.length) continue;
+        const oldShares=old.reduce((s,[,v])=>s-v,0);
+        const pxs=old.map(([k])=>{ const tr=this.tx.filter(x=>(x.kind==='buy'||x.kind==='sell')&&(x.symbol||x.name)===k&&x.shares&&x.ts<start).sort((a,b)=>b.ts-a.ts)[0]; return tr?Math.abs(tr.amount)/Math.abs(tr.shares):null; });
+        if(pxs.every(x=>x!=null)) proxy0=old.reduce((s,[,v],i)=>s+(-v)*pxs[i],0)/net; // Gesamtwert der alten Stücke je neuem Stück
+        break;
+      }
+    }
+    const P0=h0??last0??proxy0??firstIn, P1=h1??last1;
     if(P0==null||P1==null) return null;
     const dist=this.tx.filter(t=>t.kind==='dividend'&&(t.symbol||t.name)===key&&t.ts>=start&&t.ts<=end).reduce((a,t)=>a+t.amount,0);
     let basis=0, growth=0;
