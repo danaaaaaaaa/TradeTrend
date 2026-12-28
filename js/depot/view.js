@@ -81,7 +81,7 @@ export class AccountView {
     };
     // Kombinierter Filter: jede Änderung berechnet alle Ansichten neu
     ['fFrom','fTo','fMin','fMax','fCats','fTypes','fDirSeg','fModeSeg'].forEach(id=>this.$(id).onchange=()=>this.render());
-    this.$('fPurpose').oninput=()=>{ clearTimeout(this.ft); this.ft=setTimeout(()=>this.render(),250); };
+    ['fPurpose','fPurposeEx'].forEach(id=>this.$(id).oninput=()=>{ clearTimeout(this.ft); this.ft=setTimeout(()=>this.render(),250); });
     // Namen als Chips: Enter, Komma oder Auswahl aus der Vorschlagsliste fügt hinzu, x entfernt
     this.payeeChips=[];
     const addChip=()=>{ const i=this.$('fPayeeIn'), v=i.value.trim().replace(/,$/,''); i.value=''; if(v&&!this.payeeChips.includes(v)){ this.payeeChips.push(v); this.renderChips(); this.render(); } };
@@ -91,7 +91,7 @@ export class AccountView {
     this.$('fPayeeIn').onchange=()=>{ if([...this.$('payeeList').options].some(o=>o.value===this.$('fPayeeIn').value)) addChip(); };
     this.$('payeeChips').addEventListener('click',e=>{ const x=e.target.closest('[data-rm]'); if(!x) return; this.payeeChips.splice(+x.dataset.rm,1); this.renderChips(); this.render(); });
     this.$('fReset').onclick=()=>{
-      ['fFrom','fTo','fMin','fMax','fPurpose'].forEach(id=>this.$(id).value=''); this.setRadio('fdir','all'); this.setRadio('fmode','and'); this.payeeChips=[]; this.renderChips();
+      ['fFrom','fTo','fMin','fMax','fPurpose','fPurposeEx'].forEach(id=>this.$(id).value=''); this.setRadio('fdir','all'); this.setRadio('fmode','and'); this.payeeChips=[]; this.renderChips();
       [...this.$('fCats').options,...this.$('fTypes').options].forEach(o=>o.selected=false); this.render();
     };
     // Gespeicherte Suchen (Slots): Auswahl lädt den Filter, Speichern legt/aktualisiert einen Slot
@@ -167,11 +167,17 @@ export class AccountView {
       this.persist(); this.renderTax();
     });
     this.$('btnUsedEstimate').onclick=()=>{
-      const e=this.usedAllowanceEstimate(String(new Date().getFullYear()));
-      cfg.used=Math.round(e.used*100)/100; this.$('taxUsed').value=cfg.used;
-      this.persist(); this.renderTax(); this.renderUsedBreakdown(e);
-      toast(`Genutzter Freibetrag ${e.year}: ${Fmt.eur(cfg.used)} (Schätzung, Aufstellung unten prüfen)`);
+      const y=this.$('taxYear').value||String(new Date().getFullYear()), cur=y===String(new Date().getFullYear());
+      const e=this.usedAllowanceEstimate(y);
+      // nur für das laufende Jahr wird der Wert in den Rechner übernommen; frühere Jahre dienen dem Abgleich mit dem Steuerreport
+      if(cur){ cfg.used=Math.round(e.used*100)/100; this.$('taxUsed').value=cfg.used; this.persist(); this.renderTax(); }
+      this.renderUsedBreakdown(e);
+      toast(`Genutzter Freibetrag ${e.year}: ${Fmt.eur(e.used)} von ${Fmt.eur(e.cap)}${cur?' (übernommen)':' (nur Anzeige)'}`);
     };
+    ['taxCarryStock','taxCarryGeneral'].forEach(id=>{
+      this.$(id).value=cfg[id==='taxCarryStock'?'carryStock':'carryGeneral']||0;
+      this.$(id).onchange=()=>{ cfg.carryStock=Math.max(0,parseFloat(this.$('taxCarryStock').value)||0); cfg.carryGeneral=Math.max(0,parseFloat(this.$('taxCarryGeneral').value)||0); this.persist(); this.renderTax(); };
+    });
     this.$('cashAdj').value=this.cashAdj;
     this.$('cashAdj').onchange=()=>{
       this.account.cfg.cashAdj=parseFloat(this.$('cashAdj').value)||0;
@@ -321,7 +327,7 @@ export class AccountView {
   filterState(){
     const sel=id=>[...this.$(id).selectedOptions].map(o=>o.value);
     return {period:this.$('period').value,from:this.$('fFrom').value,to:this.$('fTo').value,dir:this.radio('fdir'),min:this.$('fMin').value,max:this.$('fMax').value,
-      payee:[...this.payeeChips],purpose:this.$('fPurpose').value,mode:this.radio('fmode'),cats:sel('fCats'),types:sel('fTypes')};
+      payee:[...this.payeeChips],purpose:this.$('fPurpose').value,purposeEx:this.$('fPurposeEx').value,mode:this.radio('fmode'),cats:sel('fCats'),types:sel('fTypes')};
   }
 
   /** Felder aus gespeichertem Zustand setzen und neu rendern */
@@ -329,7 +335,7 @@ export class AccountView {
     const set=(id,v)=>{ this.$(id).value=v??''; };
     if([...this.$('period').options].some(o=>o.value===s.period)) set('period',s.period);
     set('fFrom',s.from); set('fTo',s.to); set('fMin',s.min); set('fMax',s.max);
-    set('fPurpose',s.purpose??s.text); this.payeeChips=[...(s.payee||[])]; this.renderChips();
+    set('fPurpose',s.purpose??s.text); set('fPurposeEx',s.purposeEx); this.payeeChips=[...(s.payee||[])]; this.renderChips();
     this.setRadio('fdir',s.dir||'all'); this.setRadio('fmode',s.mode||'and');
     const mark=(id,vals)=>[...this.$(id).options].forEach(o=>{ o.selected=(vals||[]).includes(o.value); });
     mark('fCats',s.cats); mark('fTypes',s.types); this.render();
@@ -405,6 +411,21 @@ export class AccountView {
     ],{sortIndex:0,sortDir:-1,pageSize:20,searchFn:t=>[t.description,t.date,t.amount].join(' ').toLowerCase()});
     tbl.setData(rows.filter(t=>dir==='all'||(dir==='in'?t.amount>0:t.amount<0)));
     box.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
+
+  /** Zinsen separat: Kennzahlen (Haben-/Sollzinsen) und Liste aller Zinsbuchungen mit Summenzeile */
+  interestKpis(bank,cat){
+    const rows=bank.filter(t=>cat(t)==='Zinsen'), box=this.$('interestCard');
+    if(!rows.length){ box.hidden=true; box.innerHTML=''; return ''; }
+    const inn=rows.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0), out=rows.filter(t=>t.amount<0).reduce((s,t)=>s+t.amount,0);
+    box.hidden=false; box.innerHTML='<h3>Zinsen (Habenzinsen und Sollzinsen)</h3><div id="interestTbl"></div>';
+    new DataTable(box.querySelector('#interestTbl'),[
+      {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
+      {label:'Empfänger / Absender',val:t=>Categorizer.payeeOf(t),html:t=>Fmt.esc(Categorizer.payeeOf(t))},
+      {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
+    ],{sortIndex:0,sortDir:-1,pageSize:10,searchFn:t=>[t.description,t.name,t.date].join(' ').toLowerCase()}).setData(rows);
+    return this.kpi('Zinserträge',Fmt.eur(inn),'Habenzinsen','pos')+(out<0?this.kpi('Zinsaufwand',Fmt.eur(-out),'Soll-/Dispozinsen'):'');
   }
 
   /** Kontostandprüfung der Kontoauszüge: Abweichungen und der Zeitraum fehlender Buchungen */
@@ -559,9 +580,21 @@ export class AccountView {
       w.innerHTML=`<b>Für ${pr.missing.length} offene Position(en) fehlt ein aktueller Kurs.</b> Gewinn und Verlust werden dort nur mit dem letzten eigenen Handelskurs berechnet und sind deshalb nicht aussagekräftig. `+
         `Trage unten einen Kurs von Hand ein oder lade die ISIN-Liste und füge sie in <code>data/isins.txt</code> im Repository ein – dann holt die tägliche Aktualisierung die Kurse automatisch. `+
         (this.readonly?'':'<button id="btnIsins2">ISIN-Liste laden</button>')+
-        `<div class="note">Betroffen: ${Fmt.esc(pr.missing.map(x=>x.name).slice(0,6).join(', '))}${pr.missing.length>6?' …':''}</div>`;
+        `<ul class="issues">${pr.missing.map(x=>`<li><b>${Fmt.esc(x.name)}</b> (${Fmt.esc(x.key)}): ${Fmt.esc(this.priceProblem(x.key))}</li>`).join('')}</ul>`;
       const b=w.querySelector('#btnIsins2'); if(b) b.onclick=()=>this.exportIsins();
     } else w.hidden=true;
+  }
+
+  /** Warum fehlt der Kurs? Unterscheidet: ISIN nicht in der Liste / Yahoo findet nichts / Abruf noch nicht gelaufen */
+  priceProblem(key){
+    const d=this.prices.data||{}, err=(d.errors||{})[key];
+    if(Array.isArray(d.listed)){
+      if(!d.listed.includes(key)) return 'Die ISIN steht nicht in data/isins.txt (oder die Liste wurde noch nicht verarbeitet).';
+      if(err) return `Die ISIN steht in der Liste, der Abruf schlug aber fehl: ${err}. Trage in data/isins.txt hinter der ISIN den Yahoo-Ticker ein (Beispiel: ${key} XDEM.DE) oder gib den Kurs hier von Hand ein.`;
+      return 'Die ISIN steht in der Liste, es liegt aber noch kein Kurs vor – die Aktualisierung läuft werktags bzw. manuell unter Actions.';
+    }
+    if(err) return `Abruf fehlgeschlagen: ${err}. Ticker in data/isins.txt hinter die ISIN schreiben (Beispiel: ${key} XDEM.DE).`;
+    return 'Es liegt kein Kurs vor (ISIN fehlt in data/isins.txt oder die Aktualisierung hat noch nicht stattgefunden).';
   }
 
   /** Grenzen des gewählten Zeitraums als Zeitstempel [von, bis] */
@@ -645,6 +678,21 @@ export class AccountView {
    * (Dividenden + realisierte Gewinne/Verluste nach Teilfreistellung + Zinsen), nicht unter 0 und nicht über dem Freistellungsauftrag.
    * Beträge werden so verwendet, wie sie in der CSV stehen.
    */
+  /** Gehört die Position in den Aktien-Verlusttopf? (kein Fonds/ETF, keine Anleihe/Krypto/Derivat) */
+  isStockKey(k){
+    const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
+    const tf=this.taxCfg.tf[k]??TaxCalculator.defaultTf(cls.get(k));
+    return !(tf>0||/FUND|ETF/i.test(cls.get(k)||''))&&!/BOND|CRYPTO|DERIV|CFD|PRIVATE/i.test(cls.get(k)||'');
+  }
+
+  /** Verrechenbare Verlusttöpfe nach dem Stand des Jahres (inkl. Vortrag): {stock, general} als positive Beträge */
+  lossPots(e){
+    const stock=Math.max(0,-e.potStock);
+    // allgemeiner Verlust mindert auch positive Aktiengewinne des Jahres; was davon dort schon verbraucht ist, steht nicht mehr zur Verfügung
+    const general=e.potGeneral<0?Math.max(0,-e.potGeneral-Math.max(0,e.potStock)):0;
+    return {stock,general};
+  }
+
   usedAllowanceEstimate(year){
     const cls=new Map(); this.all.forEach(t=>{ if(t.assetClass) cls.set(t.symbol||t.name,t.assetClass); });
     const tfOf=(k,ac)=>this.taxCfg.tf[k]??TaxCalculator.defaultTf(ac||cls.get(k));
@@ -669,6 +717,12 @@ export class AccountView {
       e.sales++; e.gain+=s.gain; e.gainNet+=add('Verkauf',s.date,s.name,s.gain,tf,isStock(s.key)?'A':'G');
       if(s.incomplete) e.incomplete++;
     }
+    // Verlustvorträge aus Vorjahren (manuell eingetragen, nur für das laufende Jahr) fließen in die Töpfe ein
+    if(+year===new Date().getFullYear()){
+      const cs=this.taxCfg.carryStock||0, cg=this.taxCfg.carryGeneral||0;
+      if(cs>0) add('Verlustvortrag Aktien',`${year}-01-01`,'Vortrag aus Vorjahren',-cs,0,'A');
+      if(cg>0) add('Verlustvortrag allgemein',`${year}-01-01`,'Vortrag aus Vorjahren',-cg,0,'G');
+    }
     // Vorabpauschale des Vorjahres (gilt am 2. Januar dieses Jahres als zugeflossen) für alle Fonds
     const vc=new VorabCalculator(this.all,this.prices);
     const keys=new Set(this.all.filter(t=>t.kind==='buy'||t.kind==='sell').map(t=>t.symbol||t.name));
@@ -683,7 +737,8 @@ export class AccountView {
     e.net=e.potStock>0?Math.max(0,e.potStock+e.potGeneral):Math.max(0,e.potGeneral);
     // Wurde bereits Steuer abgeführt, war der Freibetrag bei der Bank aufgebraucht
     e.exhausted=e.taxPaid>0.005;
-    e.used=e.exhausted?this.taxCfg.allowance:Math.min(this.taxCfg.allowance,e.net);
+    e.cap=TaxCalculator.allowanceForYear(this.taxCfg.allowance,year); // 801 € bis 2022, danach 1.000 € (bzw. das Doppelte bei Zusammenveranlagung)
+    e.used=e.exhausted?e.cap:Math.min(e.cap,e.net);
     return e;
   }
 
@@ -695,7 +750,7 @@ export class AccountView {
     this.$('usedBreakdown').innerHTML=`<table class="mt"><thead><tr><th>Posten ${e.year}</th><th class="r">laut CSV</th><th class="r">nach Teilfreistellung</th></tr></thead><tbody>`+
       row('Dividenden und Ausschüttungen',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO, ohne Krypto)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
       row('Saldo Verlusttopf Aktien',null,e.potStock)+row('Saldo allgemeiner Topf',null,e.potGeneral)+
-      row('Steuerpflichtige Erträge nach Verlustverrechnung',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row('Genutzter Freibetrag (max. Freistellungsauftrag)',null,e.used,true)+'</tbody></table>'+
+      row('Steuerpflichtige Erträge nach Verlustverrechnung',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row(`Genutzter Freibetrag (höchstens ${Fmt.eur(e.cap)})`,null,e.used,true)+'</tbody></table>'+
       `<p class="note">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustvorträge, Quellensteuer.`+
       (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
       (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
@@ -704,10 +759,16 @@ export class AccountView {
   }
 
   renderTax(){
-    const cfg=this.taxCfg, calc=new TaxCalculator(cfg.allowance,cfg.used,cfg.church);
+    const cfg=this.taxCfg;
+    // Verlusttöpfe des laufenden Jahres (realisierte Verluste + Vortrag) werden in der Simulation vor dem Freibetrag verrechnet
+    const est=this.usedAllowanceEstimate(String(new Date().getFullYear())), pots=this.lossPots(est);
+    const calc=new TaxCalculator(cfg.allowance,cfg.used,cfg.church,pots);
+    const ys=[...new Set([String(new Date().getFullYear()),...this.all.map(t=>t.year)])].sort().reverse(), keepY=this.$('taxYear').value;
+    this.$('taxYear').innerHTML=ys.map(y=>`<option>${Fmt.esc(y)}</option>`).join(''); if(ys.includes(keepY)) this.$('taxYear').value=keepY;
     const pct=v=>Fmt.num(v*100,3)+' %';
     this.$('taxSummary').innerHTML=`Restfreibetrag: <b>${Fmt.eur(calc.remaining)}</b> · Steuersatz auf steuerpflichtige Gewinne inkl. Soli`+
-      `${cfg.church?' und Kirchensteuer':''}: <b>${pct(calc.rate)}</b>`+(calc.remaining<=0?' · <span class="neg">Freibetrag bereits ausgeschöpft</span>':'');
+      `${cfg.church?' und Kirchensteuer':''}: <b>${pct(calc.rate)}</b>`+(calc.remaining<=0?' · <span class="neg">Freibetrag bereits ausgeschöpft</span>':'')+
+      ` · Verlusttopf Aktien: <b>${Fmt.eur(pots.stock)}</b>, allgemein: <b>${Fmt.eur(pots.general)}</b>`;
     const upd=this.prices.data.updated;
     this.$('priceInfo').textContent=upd?`Kurse vom ${new Date(upd).toLocaleString('de-DE')}`:'Keine Kursdatei gefunden – Kurse manuell eintragen';
 
@@ -725,14 +786,14 @@ export class AccountView {
         <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
         <td class="r">${Fmt.eur(cost)}</td>`;
       if(!price) return `<tr>${cells}<td class="r muted" colspan="5">Kurs fehlt</td></tr>`;
-      const gain=shares*price-cost, plan=calc.plan(lots,price,tf);
+      const stockPos=this.isStockKey(k), gain=shares*price-cost, plan=calc.plan(lots,price,tf,stockPos);
       const noGain=plan.all&&plan.gain<=0;
       const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain;
       cells+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
         <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
         <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
         <td class="r">${Fmt.eur(realized*(1-tf))}</td>
-        <td class="r">${Fmt.eur(calc.tax(gain,tf))}</td>`;
+        <td class="r">${Fmt.eur(calc.tax(gain,tf,stockPos))}</td>`;
       return `<tr>${cells}</tr>`;
     });
     const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
@@ -742,9 +803,11 @@ export class AccountView {
 
   /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */
   exportIsins(){
-    const isins=[...new Set(new Analytics(this.all).positions().map(p=>p.symbol).filter(s=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(s)))];
+    const pos=new Analytics(this.all).positions().filter(p=>/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(p.symbol));
+    const seen=new Set(), isins=pos.filter(p=>!seen.has(p.symbol)&&seen.add(p.symbol));
     if(!isins.length){ toast('Keine ISINs in den Positionen gefunden'); return; }
-    download('isins.txt',isins.join('\n')+'\n','text/plain');
+    // Name als Kommentar: dient dem Kursabruf als Ersatzsuche, falls die ISIN bei Yahoo nicht gefunden wird
+    download('isins.txt','# Format: ISIN [TICKER]  # Name\n'+isins.map(p=>`${p.symbol}  # ${String(p.name||'').replace(/[\r\n#]/g,' ').slice(0,60)}`).join('\n')+'\n','text/plain');
     toast(`${isins.length} ISINs exportiert – als data/isins.txt ins Repo hochladen`);
   }
 
@@ -759,14 +822,14 @@ export class AccountView {
     this.renderBalanceCheck();
     const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
     const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats','cPiePayees','cPieSenders'];
-    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
+    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('interestCard').hidden=true; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
     const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap,this.extra), payee=t=>Categorizer.payeeOf(t);
     // Umbuchungen zwischen eigenen Konten/Sparfächern verfälschen Einnahmen und Ausgaben -> getrennt behandeln
     const ext=bank.filter(t=>cat(t)!==Categorizer.INTERNAL), internal=bank.length-ext.length;
     const an=new Analytics(ext), s=an.summary(), L=an.months().map(Fmt.month);
     const inn=an.kindSeries('bankIn'), out=an.kindSeries('bankOut');
     this.$('kpiBank').innerHTML=this.kpi('Eingänge',Fmt.eur(s.bankIn),'ohne Umbuchungen/Sparen','pos')+this.kpi('Ausgaben',Fmt.eur(s.bankOut),'ohne Umbuchungen/Sparen')+
-      this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0),`davon ${internal} Umbuchungen/Sparen`);
+      this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0),`davon ${internal} Umbuchungen/Sparen`)+this.interestKpis(bank,cat);
     this.charts.draw('cBankFlow','bar',{labels:L,datasets:[{label:'Eingänge',data:inn,backgroundColor:PALETTE[1]},{label:'Ausgaben',data:out.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
     const all=this.an, ai=all.kindSeries('bankIn'), ao=all.kindSeries('bankOut');
     this.charts.draw('cBankBal','line',{labels:all.months().map(Fmt.month),datasets:[{label:'Kumuliert',data:all.cumulative(ai.map((v,i)=>v-ao[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});

@@ -13,4 +13,6 @@ assert.deepEqual(run({cats:['Wohnen','Abos'],mode:'or',payee:'gehalt',from:'2026
 T[0].p='Rechnung 5';T[1].p='Dezember';
 assert.deepEqual(run({payee:'netflix,miete',purpose:'rechnung'}),['Netflix Abo']);
 assert.deepEqual(run({payee:'netflix,miete',purpose:'dezember',mode:'or'}),['Netflix Abo','Gehalt','Miete']);
+assert.deepEqual(run({purposeEx:'rechnung'}),['Gehalt','Miete']);
+assert.deepEqual(run({dir:'out',mode:'or',payee:'gehalt',purposeEx:'dezember'}),['Netflix Abo','Miete']); // Ausschluss gilt auch bei ODER
 console.log('Filter-Tests bestanden');

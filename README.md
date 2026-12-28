@@ -54,3 +54,7 @@ keine Vorabpauschale) und keine Steuerberatung.
 - Im Reiter Konto zeigen Kuchendiagramme den Anteil der größten Empfänger (Ausgaben) und Absender (Eingänge).
 - **Gespeicherte Suchen**: Der aktuelle Filter (inkl. Zeitraum-Auswahl) lässt sich unter einem Namen in einem von 12 Plätzen speichern, über die Auswahlliste wieder laden und löschen. Gleicher Name überschreibt den Platz. Die Suchen gehören zum Konto und liegen verschlüsselt im Tresor (auch im Backup).
 - Der Filter trennt **Name (Empfänger/Absender)** und **Verwendungszweck**. Im Namensfeld lassen sich mehrere Namen als Chips hinzufügen (Enter oder Auswahl aus der Vorschlagsliste); Buchungen jedes dieser Namen werden angezeigt.
+- **Filter**: Verwendungszwecke (und Namen mit `-` davor) lassen sich ausschließen; Ausschlüsse gelten immer, auch bei ODER.
+- **Zinsen** werden im Reiter Konto als eigene Kategorie, Kennzahl (Zinserträge/Zinsaufwand) und Liste mit Summe ausgewiesen.
+- **Verlusttöpfe**: Die Verkaufssimulation verrechnet zuerst die Verlusttöpfe des laufenden Jahres (Aktienverluste nur mit Aktiengewinnen, allgemeine Verluste mit allem, plus eingetragene Verlustvorträge) und danach den Restfreibetrag. Der Sparer-Pauschbetrag wird je Jahr berücksichtigt (bis 2022 801 €, danach 1.000 €).
+- **Kursabruf**: `data/isins.txt` akzeptiert `ISIN TICKER  # Name`. Findet Yahoo eine ISIN nicht, kann der Ticker (z. B. `XDEM.DE`) dahinter ergänzt werden; ein Name im Kommentar dient als Ersatzsuche. `data/prices.json` enthält `listed` und `errors`, sodass die App den Grund eines fehlenden Kurses anzeigt.

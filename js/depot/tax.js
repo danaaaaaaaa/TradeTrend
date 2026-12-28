@@ -5,21 +5,30 @@ export class TaxCalculator {
   static TF_OPTIONS = [[0,'0 % Aktie/Sonstige'],[0.30,'30 % Aktienfonds'],[0.15,'15 % Mischfonds'],[0.60,'60 % Immobilienfonds'],[0.80,'80 % Immo (Ausland)']];
   /** Vorschlag für die Teilfreistellung anhand der Anlageklasse */
   static defaultTf(assetClass){ return /FUND|ETF/i.test(assetClass||'') ? 0.30 : 0; }
-  constructor(allowance,used,church){
+  constructor(allowance,used,church,loss={}){
     this.allowance=allowance; this.used=used; this.church=church; // church: 0 | 0.08 | 0.09
+    this.lossStock=Math.max(0,loss.stock||0); this.lossGeneral=Math.max(0,loss.general||0); // vorhandene Verlusttöpfe (positive Beträge)
   }
+  /** Gesetzlicher Sparer-Pauschbetrag je Jahr: bis 2022 801 € (Ehepaare 1.602 €), ab 2023 1.000 € (2.000 €) */
+  static allowanceForYear(configured,year){
+    if(+year<=2022&&configured===1000) return 801;
+    if(+year<=2022&&configured===2000) return 1602;
+    return configured;
+  }
+  /** Verlusttopf, der für diese Position verrechenbar ist: Aktien nutzen beide Töpfe, alles andere nur den allgemeinen */
+  lossFor(isStock){ return isStock?this.lossStock+this.lossGeneral:this.lossGeneral; }
   get remaining(){ return Math.max(0,this.allowance-this.used); }
   /** Gesamtsteuersatz: KapESt (mit KiSt-Abzug) + Soli + Kirchensteuer */
   get rate(){ const kest=0.25/(1+0.25*this.church); return kest*(1+TaxCalculator.SOLI+this.church); }
   /** Steuer auf einen Gewinn nach Teilfreistellung und Restfreibetrag */
-  tax(gain,tf){ return Math.max(0,gain*(1-tf)-this.remaining)*this.rate; }
+  tax(gain,tf,isStock=false){ return Math.max(0,gain*(1-tf)-this.lossFor(isStock)-this.remaining)*this.rate; }
   /**
    * FIFO-Verkaufsplan: Wie viele Stück müssen verkauft werden, bis der steuerpflichtige
-   * Gewinn (nach Teilfreistellung) genau dem Restfreibetrag entspricht?
+   * Gewinn (nach Teilfreistellung) genau dem Restfreibetrag plus verrechenbarem Verlusttopf entspricht?
    * Rückgabe: {shares, gain, all} – all=true: auch der Komplettverkauf schöpft ihn nicht aus.
    */
-  plan(lots,price,tf){
-    const need=this.remaining/(1-tf); // nötiger Bruttogewinn vor Teilfreistellung
+  plan(lots,price,tf,isStock=false){
+    const need=(this.remaining+this.lossFor(isStock))/(1-tf); // nötiger Bruttogewinn vor Teilfreistellung
     if(need<=0) return {shares:0,gain:0,all:false};
     let shares=0, gain=0;
     for(const l of lots){

@@ -53,6 +53,8 @@ export const VIEW_HTML = `<header>
       <div class="fcol wide">
         <span class="flabel">Verwendungszweck – Begriffe mit Komma, „-“ schließt aus</span>
         <input type="text" id="fPurpose" placeholder="z. B. miete, rechnung, -storno">
+        <span class="flabel">Verwendungszweck ausschließen</span>
+        <input type="text" id="fPurposeEx" placeholder="z. B. umbuchung, storno">
       </div>
     </div>
     <div class="fsec">
@@ -130,6 +132,9 @@ export const VIEW_HTML = `<header>
         <label>Kirchensteuer<br>
           <select id="taxChurch"><option value="0">keine</option><option value="0.08">8 % (BY, BW)</option><option value="0.09">9 % (übrige)</option></select>
         </label>
+        <label>Verlustvortrag Aktien (€)<br><input type="number" id="taxCarryStock" min="0" step="0.01" value="0"></label>
+        <label>Verlustvortrag allgemein (€)<br><input type="number" id="taxCarryGeneral" min="0" step="0.01" value="0"></label>
+        <label>Jahr für Schätzung<br><select id="taxYear"></select></label>
         <button id="btnUsedEstimate" title="Summe aus Dividenden und Zinsen des laufenden Jahres laut CSV, ohne Teilfreistellung">Genutzt aus CSV schätzen</button>
       </div>
       <p id="taxSummary" class="muted small mt"></p>
@@ -146,7 +151,7 @@ export const VIEW_HTML = `<header>
       </div>
       <div class="tbl-wrap mt"><table id="taxTable"></table></div>
       <p class="note m0">
-        Jede Zeile gilt für sich: Verkauft wird nur diese Position, sodass der verbleibende Freibetrag genau ausgeschöpft wird. Die Einstandskosten werden nach FIFO aus der CSV berechnet; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt. Teilfreistellung je Position wählbar (Standard: Aktie 0 %, Fonds 30 %). Kurse lassen sich in der Spalte „Kurs" überschreiben. Gebühren beim Verkauf und die Vorabpauschale bleiben unberücksichtigt. Keine Steuerberatung.
+        Jede Zeile gilt für sich: Verkauft wird nur diese Position, sodass der verbleibende Freibetrag genau ausgeschöpft wird. Die Einstandskosten werden nach FIFO aus der CSV berechnet; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt. Teilfreistellung je Position wählbar (Standard: Aktie 0 %, Fonds 30 %). Kurse lassen sich in der Spalte „Kurs" überschreiben. Verrechnet wird in dieser Reihenfolge: Verlusttöpfe des laufenden Jahres (Aktienverluste nur mit Aktiengewinnen, allgemeine Verluste mit allem; inkl. eingetragenem Vortrag), dann der Restfreibetrag. Gebühren beim Verkauf und die Vorabpauschale bleiben unberücksichtigt. Keine Steuerberatung.
       </p>
     </div>
   </section>
@@ -165,6 +170,7 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Eingänge je Absender (Anteil)</h3><div class="chart"><canvas id="cPieSenders"></canvas></div></div>
     </div>
     <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="row bulk" id="bulkBar"><select id="bulkCat" title="Kategorie"></select><button id="btnBulk">Auswahl zuweisen</button><input id="newCat" type="text" maxlength="30" placeholder="Neue Kategorie"><button id="btnNewCat">Anlegen</button></div><div class="tbl-wrap" id="payeeTable"></div></div>
+    <div class="card mt" id="interestCard" hidden></div>
     <div class="card mt" id="payeeDetail" hidden></div>
     <div class="card mt"><h3>Häufige Verwendungszwecke</h3><p class="note">Begriffe, die in mindestens drei Buchungen vorkommen (z. B. Umbuchung), werden automatisch ausgewertet. Eine Kategorie hier gilt für alle Buchungen mit diesem Begriff, sofern der Empfänger nicht selbst zugeordnet ist.</p><div class="tbl-wrap" id="purposeTable"></div></div>
   </section>

@@ -18,10 +18,21 @@ async function getJson(url) {
   return res.json();
 }
 
-/** Liest die ISIN-Liste (eine pro Zeile, # = Kommentar) */
+/**
+ * Liest die ISIN-Liste. Zeilenformat: ISIN [TICKER]  # Name
+ *  - TICKER (optional) erzwingt das Yahoo-Symbol, z. B. "LU0635178014 XDEM.DE", falls Yahoo die ISIN nicht findet.
+ *  - Der Name im Kommentar dient als Ersatzsuche, wenn die ISIN-Suche nichts liefert.
+ */
 async function readIsins() {
   const txt = await readFile(ISIN_FILE, 'utf8').catch(() => '');
-  return [...new Set(txt.split(/\r?\n/).map(l => l.split('#')[0].trim().toUpperCase()).filter(Boolean))];
+  const map = new Map();
+  for (const line of txt.split(/\r?\n/)) {
+    const [main, ...c] = line.split('#');
+    const [isin, ticker] = main.trim().split(/\s+/);
+    if (!isin || !/^[A-Za-z]{2}[A-Za-z0-9]{9}\d$/.test(isin)) continue;
+    if (!map.has(isin.toUpperCase())) map.set(isin.toUpperCase(), { ticker: ticker || '', name: c.join('#').trim() });
+  }
+  return map;
 }
 
 /** Rohdaten eines Charts: {meta, ts[], close[]} */
@@ -74,10 +85,16 @@ async function history(symbol) {
 }
 
 /** Sucht zur ISIN passende Ticker und liefert aktuellen Kurs in EUR plus Verlauf */
-async function dataForIsin(isin) {
-  const s = await getJson(`https://query2.finance.yahoo.com/v1/finance/search?q=${isin}&quotesCount=10&newsCount=0`);
-  const cands = (s.quotes || []).filter(x => x.symbol && ['EQUITY', 'ETF', 'MUTUALFUND'].includes(x.quoteType));
-  if (!cands.length) throw new Error('kein Ticker gefunden');
+async function search(q) {
+  const s = await getJson(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=10&newsCount=0`);
+  return (s.quotes || []).filter(x => x.symbol && ['EQUITY', 'ETF', 'MUTUALFUND'].includes(x.quoteType));
+}
+
+async function dataForIsin(isin, hint = {}) {
+  // Reihenfolge: fester Ticker aus der Liste, Suche nach ISIN, Ersatzsuche nach Name
+  let cands = hint.ticker ? [{ symbol: hint.ticker }] : await search(isin);
+  if (!cands.length && hint.name) cands = await search(hint.name);
+  if (!cands.length) throw new Error('kein Ticker bei Yahoo gefunden – in data/isins.txt ISIN und Ticker hinterlegen, z. B. "' + isin + ' XDEM.DE"');
   const rank = x => { const i = EUR_SUFFIX.findIndex(e => x.symbol.endsWith(e)); return i < 0 ? 99 : i; };
   cands.sort((a, b) => rank(a) - rank(b));
   let lastErr;
@@ -98,9 +115,9 @@ async function main() {
   const oldP = JSON.parse(await readFile(PRICES_FILE, 'utf8').catch(() => '{}'));
   const oldH = JSON.parse(await readFile(HISTORY_FILE, 'utf8').catch(() => '{}'));
   const prices = {}, errors = {}, series = {};
-  for (const isin of isins) {
+  for (const [isin, hint] of isins) {
     try {
-      const r = await dataForIsin(isin);
+      const r = await dataForIsin(isin, hint);
       prices[isin] = r.price;
       if (r.hist) series[isin] = r.hist;
       if (r.histError) errors[isin] = 'Verlauf: ' + r.histError;
@@ -111,10 +128,10 @@ async function main() {
     await sleep(400);
   }
   const now = new Date().toISOString();
-  await writeFile(PRICES_FILE, JSON.stringify({ updated: now, prices, errors }, null, 2) + '\n');
+  await writeFile(PRICES_FILE, JSON.stringify({ updated: now, listed: [...isins.keys()], prices, errors }, null, 2) + '\n');
   await writeFile(HISTORY_FILE, JSON.stringify({ updated: now, series }) + '\n');
-  console.log(`${Object.keys(prices).length}/${isins.length} Kurse, ${Object.keys(series).length} Verläufe, ${Object.keys(errors).length} Fehler`);
-  if (isins.length && !Object.keys(prices).length) process.exitCode = 1;
+  console.log(`${Object.keys(prices).length}/${isins.size} Kurse, ${Object.keys(series).length} Verläufe, ${Object.keys(errors).length} Fehler`);
+  if (isins.size && !Object.keys(prices).length) process.exitCode = 1;
 }
 
 main();

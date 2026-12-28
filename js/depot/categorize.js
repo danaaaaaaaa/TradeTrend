@@ -23,6 +23,7 @@ export class Categorizer {
     [/DB VERTRIEB|BAHN|TICKET|BVG|KVB/i,null,'Mobilität']
   ];
   /** Regeln auf den Verwendungszweck (nur wenn Name und Marken nichts ergeben) */
+  static INTEREST_RE=/habenzins|sollzins|dispozins|überziehungszins|ueberziehungszins|zinsertrag|zinsgutschrift|guthabenzins|\bzinsen?\b|kontoabschluss.*zins/i;
   static PURPOSE_RULES=[
     [/umbuchung|übertrag|uebertrag|eigenes konto|tagesgeld|sparplan|dauerauftrag an/i,'Umbuchung/Sparen'],
     [/miete|kaltmiete|warmmiete|nebenkosten/i,'Wohnen'],[/gehalt|lohn|bezüge|bezuege|vergütung/i,'Einkommen'],
@@ -32,7 +33,7 @@ export class Categorizer {
   ];
   /** Eigene Konten / Sparfächer (Gegenkonto gehört zum Nutzer) */
   static INTERNAL_RE=/C24 SMARTKONTO|HAUPTKONTO|EINKOMMENSVERTEILER|SPARFACH|TAGESGELD|EIGENES KONTO|UMBUCHUNG/i;
-  static CATEGORIES=['Lebensmittel','Drogerie','Gesundheit','Haus & Garten','Wohnen','Energie','Internet & Telefon','Abos & Medien','Online-Shopping','Tanken','Mobilität','Gastronomie','Freizeit','Haushalt','Versicherung','Steuern','Kredit & Darlehen','Bildung & Kinder','Einkommen','Umbuchung/Sparen','Sonstiges'];
+  static CATEGORIES=['Lebensmittel','Drogerie','Gesundheit','Haus & Garten','Wohnen','Energie','Internet & Telefon','Abos & Medien','Online-Shopping','Tanken','Mobilität','Gastronomie','Freizeit','Haushalt','Versicherung','Steuern','Kredit & Darlehen','Bildung & Kinder','Einkommen','Zinsen','Umbuchung/Sparen','Sonstiges'];
 
   /** Name des Zahlungsempfängers/-absenders (vereinheitlicht) */
   static payeeOf(t){
@@ -68,6 +69,7 @@ export class Categorizer {
   static baseCategory(t){
     const name=t.counterparty||t.name||'', purpose=t.description||'';
     if(/^Sparen/i.test(purpose)) return Categorizer.INTERNAL;         // Sparfach-Buchung, Name des Fachs ist frei wählbar
+    if(Categorizer.INTEREST_RE.test(name+' '+purpose)) return 'Zinsen';
     const internal=Categorizer.INTERNAL_RE.test(name);
     if(!internal) for(const [re,,cat] of Categorizer.BRANDS) if(re.test(name)) return cat;
     for(const [re,,cat] of Categorizer.BRANDS) if(re.test(purpose)) return cat; // z. B. Überweisung "Tanken Jet Tankstelle"
