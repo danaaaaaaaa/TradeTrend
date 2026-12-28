@@ -43,7 +43,7 @@ nav{display:flex;gap:6px;overflow-x:auto;padding:14px 22px 4px;scrollbar-width:n
 nav button{border:none;background:none;color:var(--muted);padding:8px 14px;border-radius:999px;white-space:nowrap;box-shadow:none}
 nav button:hover{background:var(--accent-soft);color:var(--text)}
 nav button.active{color:var(--accent);background:var(--accent-soft);font-weight:600}
-main{padding:18px 22px 40px;max-width:1440px;margin:0 auto}
+main{padding:18px 22px 40px;max-width:none;margin:0 auto}
 .tab{display:none}.tab.active{display:block;animation:fade .2s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 

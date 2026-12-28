@@ -830,17 +830,18 @@ export class AccountView {
         <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
         <td class="r">${Fmt.eur(cost)}</td>
         <td class="r">${Fmt.eur(avg)}</td>`;
-      const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null];
-      if(!price) return {vals,html:`<tr>${html}<td class="r muted" colspan="5">Kurs fehlt</td></tr>`};
-      const stockPos=this.isStockKey(k), gain=shares*price-cost, plan=calc.plan(lots,price,tf,stockPos);
+      const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null,null];
+      if(!price) return {vals,html:`<tr>${html}<td class="r muted" colspan="6">Kurs fehlt</td></tr>`};
+      const stockPos=this.isStockKey(k), gain=shares*price-cost, pct=cost?gain/cost*100:0, plan=calc.plan(lots,price,tf,stockPos);
       const noGain=plan.all&&plan.gain<=0;
       const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain, taxv=calc.tax(gain,tf,stockPos);
       html+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
+        <td class="r ${Fmt.cls(gain)}">${Fmt.num(pct,2)} %</td>
         <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
         <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
         <td class="r">${Fmt.eur(realized*(1-tf))}</td>
         <td class="r">${Fmt.eur(taxv)}</td>`;
-      vals.splice(6,5,gain,sell,sellAmt,realized*(1-tf),taxv);
+      vals.splice(6,6,gain,pct,sell,sellAmt,realized*(1-tf),taxv);
       return {vals,html:`<tr>${html}</tr>`};
     });
     this.drawTaxTable();
@@ -848,7 +849,7 @@ export class AccountView {
 
   /** Positionstabelle der Steuerberechnung zeichnen; Klick auf eine Überschrift sortiert auf-/absteigend */
   drawTaxTable(){
-    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Einstand je Stück','Unreal. Gewinn','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
+    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Einstand je Stück','Unreal. Gewinn','Unreal. %','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
     const st=this.taxSort||(this.taxSort={i:0,dir:1}), i=st.i;
     // Zeilen ohne Wert (z. B. fehlender Kurs) stehen immer am Ende
     const rows=[...(this.taxRows||[])].sort((a,b)=>{
@@ -857,7 +858,7 @@ export class AccountView {
       return (x>y?1:x<y?-1:0)*st.dir;
     });
     this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,n)=>`<th data-i="${n}" class="${n>1?'r':''} sortable">${h}${n===i?(st.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr></thead><tbody>'+
-      (rows.map(r=>r.html).join('')||'<tr><td colspan="11" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
+      (rows.map(r=>r.html).join('')||'<tr><td colspan="12" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
   }
 
   /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */

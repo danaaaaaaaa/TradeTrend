@@ -13,7 +13,7 @@ Depot-Auswertung als reine Browser-App (GitHub Pages, ES-Module unter `js/`, Bib
 - Auswertungen mit Diagrammen: Übersicht, Depot, Erträge, Ausgaben & Kosten, Transaktionen
 - **Depotverlauf (nur Vergangenheit):** Depotwert vs. Einstand, unrealisierter Gewinn und Wert je Position im Zeitverlauf (Reiter „Depot“)
 - **Freibetrag-Rechner:** Je Position wird berechnet, wie viel (FIFO) verkauft werden muss, um den Freistellungsauftrag auszuschöpfen – inkl. Abgeltungsteuer, Soli, Kirchensteuer und Teilfreistellung
-- **Einstand je Stück und Sortierung:** Depot- und Steuertabelle zeigen den Einstand je Stück (Gesamteinstand / Stückzahl, inkl. durch Fusionen übertragener Stücke); die Positionstabelle im Freibetrag-Rechner lässt sich per Klick auf die Überschriften auf-/absteigend sortieren (z. B. nach unrealisiertem Gewinn)
+- **Einstand je Stück und Sortierung:** Depot- und Steuertabelle zeigen den Einstand je Stück (Gesamteinstand / Stückzahl, inkl. durch Fusionen übertragener Stücke); die Positionstabelle im Freibetrag-Rechner lässt sich per Klick auf die Überschriften auf-/absteigend sortieren (z. B. nach unrealisiertem Gewinn); Layout nutzt die volle Bildschirmbreite; unrealisierter Gewinn auch in Prozent
 
 ## Automatische Kurse
 
