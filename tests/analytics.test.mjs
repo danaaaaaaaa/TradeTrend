@@ -1,0 +1,19 @@
+import { Analytics } from '../js/depot/analytics.js';
+import assert from 'node:assert';
+const D=86400000, t0=Date.parse('2026-03-01T12:00:00Z');
+const mk=(o,i=0)=>({ts:t0+i*D,date:new Date(t0+i*D).toISOString().slice(0,10),year:'2026',month:'2026-03',type:'BUY',category:'TRADING',symbol:'X1',name:'X',shares:0,price:0,amount:0,fee:0,tax:0,...o});
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
+// normaler Kauf mit Gebühr
+let an=new Analytics([mk({shares:10,price:10,amount:-100,fee:-1})]); near(an.lots().get('X1')[0].cost,10.1);
+// Staking-Prämie: Preis, aber kein Betrag -> Einstand = Kurs
+an=new Analytics([mk({shares:2,price:5,amount:0,symbol:'BTC',name:'Bitcoin'})]); near(an.lots().get('BTC')[0].cost,5);
+// IPO auf zwei Zeilen: Stück ohne Betrag + Zahlung ohne Stück -> Einstand aus Zahlung, kein Doppelzählen
+an=new Analytics([mk({shares:10,price:0,amount:0},0),mk({shares:0,amount:-200},1)]);
+near(an.lots().get('X1')[0].cost,20); near(an.lots().get('X1')[0].shares,10);
+near(an.summary().buy,200); // Cash/Kaufsumme nur einmal
+// Bezugsrecht: Zuteilung ohne Geldfluss (Einstand 0), späterer Verfall zu 0 -> kein Verlust
+an=new Analytics([mk({shares:5,price:3,amount:0,category:'CORPORATE_ACTION',symbol:'R1'},0),mk({type:'SELL',shares:-5,amount:0,category:'CORPORATE_ACTION',symbol:'R1'},9)]);
+const r=an.realized(); assert.equal(r.length,1); near(r[0].gain,0);
+// Verkauf nach FIFO mit Gebühr
+an=new Analytics([mk({shares:10,price:10,amount:-100},0),mk({type:'SELL',shares:-5,price:20,amount:100,fee:-1},5)]); near(an.realized()[0].gain,100-1-50);
+console.log('Analytics-Tests bestanden');

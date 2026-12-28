@@ -701,13 +701,17 @@ export class AccountView {
     // Aktienverkäufe haben einen eigenen Verlusttopf (Verluste nur mit Aktiengewinnen verrechenbar)
     const isStock=k=>!isFund(k)&&!/BOND|CRYPTO|DERIV|CFD|PRIVATE/i.test(cls.get(k)||'');
     const e={year,div:0,divNet:0,int:0,gain:0,gainNet:0,sales:0,incomplete:0,taxPaid:0,vorab:0,vorabNet:0,vorabApprox:false,vorabMissing:0,vorabYear:+year-1,
-             items:[],potStock:0,potGeneral:0};
+             items:[],potStock:0,potGeneral:0,csvVorab:[],csvOther:new Map()};
     // Einzelposten: pot 'A' = Aktienverkäufe, 'G' = allgemeiner Topf (Dividenden, Zinsen, Fonds, Sonstiges)
     const add=(kind,date,name,gross,tf,pot)=>{ const net=gross*(1-tf); e.items.push({kind,date,name,gross,tf,net,pot}); if(pot==='A') e.potStock+=net; else e.potGeneral+=net; return net; };
     for(const t of this.all){
       if(t.year!==year) continue;
       e.taxPaid-=t.tax; // alle Steuerbuchungen des Jahres (Abzüge negativ, Erstattungen positiv)
       const k=t.symbol||t.name;
+      // Vorabpauschale, wie sie Trade Republic selbst gebucht hat (Buchungsart PRE_DETERMINED_TAX_BASE), zum Abgleich mit der eigenen Berechnung
+      if(/PRE_DETERMINED_TAX_BASE/i.test(t.type)) e.csvVorab.push({date:t.date,name:t.name||k,amount:t.amount,tax:t.tax});
+      // Buchungsarten, die die App nicht auswertet, aber Steuer enthalten, sichtbar machen
+      else if(t.kind==='other'&&Math.abs(t.tax)>0.005) e.csvOther.set(t.type||'?',(e.csvOther.get(t.type||'?')||0)-t.tax);
       if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=add('Dividende/Ausschüttung',t.date,t.name||k,t.amount,tfOf(k),'G'); }
       else if(t.kind==='interest'){ e.int+=t.amount; add('Zinsen',t.date,t.name||'Zinsen',t.amount,0,'G'); }
     }
@@ -755,7 +759,31 @@ export class AccountView {
       (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
       (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
       (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>'+
+      this.taxCrossCheck(e)+
       `<details><summary class="link">Einzelposten anzeigen (${e.items.length}) – zum Abgleich mit dem Steuerreport</summary><div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Name</th><th>Topf</th><th class="r">Betrag</th><th class="r">Teilfreist.</th><th class="r">steuerpflichtig</th></tr></thead><tbody>${items}</tbody></table></div></details>`;
+  }
+
+  /**
+   * Abgleich mit der tatsächlich abgeführten Steuer: Wurde Steuer gezahlt, entspricht sie (Erträge nach Verlustverrechnung - Freibetrag) x Steuersatz.
+   * Daraus folgt für jeden Kirchensteuersatz der Betrag, der tatsächlich besteuert wurde. Der passende Satz zeigt, ob die Kirchensteuer stimmt;
+   * die Differenz zu den eigenen Erträgen zeigt, ob Erträge (z. B. Vorabpauschale) fehlen oder der Freibetrag bei der Bank ein anderer war.
+   */
+  taxCrossCheck(e){
+    let h='';
+    if(e.csvVorab.length){
+      h+=`<p class="note"><b>Vorabpauschale laut CSV (PRE_DETERMINED_TAX_BASE):</b> ${e.csvVorab.length} Buchung(en), Summe Betrag ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.amount,0))}, Summe Steuer ${Fmt.eur(e.csvVorab.reduce((s,x)=>s+x.tax,0))}. `+
+        `Zum Vergleich die eigene Berechnung für ${e.vorabYear}: ${Fmt.eur(e.vorab)} brutto. </p><ul class="issues">${e.csvVorab.map(x=>`<li>${Fmt.date(x.date)} ${Fmt.esc(x.name)}: Betrag ${Fmt.eur(x.amount)}, Steuer ${Fmt.eur(x.tax)}</li>`).join('')}</ul>`;
+    }
+    if(e.csvOther.size) h+=`<p class="note">Steuer in nicht ausgewerteten Buchungsarten: ${[...e.csvOther].map(([k,v])=>`${Fmt.esc(k)} ${Fmt.eur(v)}`).join(', ')}.</p>`;
+    if(e.taxPaid>0.005){
+      const exp=e.net-e.cap;
+      const rows=[0,0.08,0.09].map(c=>{ const r=new TaxCalculator(0,0,c).rate, impl=e.taxPaid/r; return {c,r,impl,diff:exp-impl}; });
+      const best=rows.reduce((a,b)=>Math.abs(b.diff)<Math.abs(a.diff)?b:a);
+      h+=`<table class="mt"><thead><tr><th>Abgleich mit gezahlter Steuer (${Fmt.eur(e.taxPaid)})</th><th class="r">Steuersatz</th><th class="r">daraus besteuerter Betrag</th><th class="r">erwartet (Erträge - Freibetrag)</th><th class="r">Differenz</th></tr></thead><tbody>`+
+        rows.map(x=>`<tr${x===best?' class="bold"':''}><td>Kirchensteuer ${x.c?Fmt.num(x.c*100,0)+' %':'keine'}${x===best?' (passt am besten)':''}</td><td class="r">${Fmt.num(x.r*100,3)} %</td><td class="r">${Fmt.eur(x.impl)}</td><td class="r">${Fmt.eur(exp)}</td><td class="r">${Fmt.eur(x.diff)}</td></tr>`).join('')+
+        `</tbody></table><p class="note">Positive Differenz: laut Steuer wurde weniger besteuert als erwartet – es fehlen Erträge in der Rechnung oder der Freistellungsauftrag bei der Bank war höher/anders. Gilt nur, wenn sich Freistellungsauftrag und Kirchensteuer im Jahr nicht geändert haben.</p>`;
+    }
+    return h;
   }
 
   renderTax(){

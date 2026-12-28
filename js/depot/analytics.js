@@ -27,6 +27,39 @@ export class Analytics {
   constructor(tx){
     this.tx = tx;
     this.tx.forEach(t=>{ t.kind = Analytics.kind(t); });
+    this.pairSplitBuys();
+  }
+
+  /**
+   * Außerbörsliche Käufe/IPO-Zeichnungen stehen im Export auf zwei Zeilen: eine mit Stückzahl (Betrag leer) und eine mit der Zahlung
+   * (keine Stückzahl). Die Zahlung wird als Anschaffungskosten der Stückzahl-Zeile zugeordnet und nicht noch einmal gezählt.
+   * Beträge und Cash-Summen bleiben unverändert; nur die Einstandsberechnung nutzt costAmt/skipCost.
+   */
+  pairSplitBuys(){
+    this.tx.forEach(t=>{ delete t.costAmt; delete t.skipCost; });
+    const pays=this.tx.filter(t=>t.kind==='buy'&&!Math.abs(t.shares)&&Math.abs(t.amount)>0.005);
+    const open=this.tx.filter(t=>t.kind==='buy'&&Math.abs(t.shares)>0&&Math.abs(t.amount)<=0.005&&t.category!=='CORPORATE_ACTION');
+    for(const p of pays){
+      const k=p.symbol||p.name; if(!k) continue;
+      const m=open.filter(s=>(s.symbol||s.name)===k&&s.costAmt==null&&Math.abs(s.ts-p.ts)<=5*86400000)
+                  .sort((x,y)=>Math.abs(x.ts-p.ts)-Math.abs(y.ts-p.ts))[0];
+      if(m){ m.costAmt=Math.abs(p.amount); p.skipCost=true; }
+    }
+  }
+
+  /**
+   * Anschaffungskosten einer Kauf-Zeile inkl. Gebühr:
+   *  - normaler Kauf: |Betrag|
+   *  - zugeordnete Zahlungszeile (IPO/außerbörslich): Betrag der Zahlung
+   *  - Kapitalmaßnahme (z. B. Bezugsrecht) ohne Geldfluss: 0, damit der spätere wertlose Verfall keinen Verlust erzeugt
+   *  - sonstige kostenlose Zuteilung (z. B. Staking-Prämie): Kurs x Stück
+   */
+  static costOf(t){
+    if(t.skipCost) return 0;
+    let amt=t.costAmt!=null?t.costAmt:Math.abs(t.amount);
+    if(amt<=0.005&&t.category!=='CORPORATE_ACTION') amt=Math.abs(t.price*t.shares)||0;
+    if(t.category==='CORPORATE_ACTION'&&t.costAmt==null&&Math.abs(t.amount)<=0.005) amt=0;
+    return amt+Math.abs(t.fee);
   }
   summary(){
     const s={count:this.tx.length,deposit:0,withdrawal:0,buy:0,sell:0,dividend:0,interest:0,card:0,bankIn:0,bankOut:0,fees:0,taxes:0,first:null,last:null};
@@ -67,15 +100,15 @@ export class Analytics {
     for(const t of this.tx){
       if(!['buy','sell','dividend'].includes(t.kind)) continue;
       const k=t.symbol||t.name; if(!k) continue;
-      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,buyAmt:0,sellAmt:0,dividends:0});
+      if(!map.has(k)) map.set(k,{name:t.name||k,symbol:t.symbol,assetClass:t.assetClass,buyShares:0,sellShares:0,buyAmt:0,costAmt:0,sellAmt:0,dividends:0});
       const p=map.get(k);
-      if(t.kind==='buy'){ p.buyShares+=Math.abs(t.shares); p.buyAmt+=Math.abs(t.amount); if(t.assetClass) p.assetClass=t.assetClass; }
+      if(t.kind==='buy'){ p.buyShares+=Math.abs(t.shares); p.buyAmt+=Math.abs(t.amount); p.costAmt+=Analytics.costOf(t)-Math.abs(t.fee); if(t.assetClass) p.assetClass=t.assetClass; }
       else if(t.kind==='sell'){ p.sellShares+=Math.abs(t.shares); p.sellAmt+=Math.abs(t.amount); }
       else p.dividends+=t.amount;
     }
     return [...map.values()].map(p=>({...p,
       shares:p.buyShares-p.sellShares,
-      avgBuy:p.buyShares?p.buyAmt/p.buyShares:0,
+      avgBuy:p.buyShares?p.costAmt/p.buyShares:0, // inkl. Zuteilungen/zugeordneter Zahlungen, ohne Gebühren
       netInvested:p.buyAmt-p.sellAmt,
       open:(p.buyShares-p.sellShares)>1e-6}));
   }
@@ -88,7 +121,7 @@ export class Analytics {
       if(!k||!sh) continue;
       if(!map.has(k)) map.set(k,[]);
       const q=map.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh; // Verkauf: älteste Lots zuerst abbauen
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
@@ -110,7 +143,7 @@ export class Analytics {
       if(!k||!sh) continue;
       if(!lots.has(k)) lots.set(k,[]);
       const q=lots.get(k);
-      if(t.kind==='buy'){ q.push({shares:sh,cost:(Math.abs(t.amount)+Math.abs(t.fee))/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
+      if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
       let rest=sh, cost=0;
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
@@ -127,7 +160,9 @@ export class Analytics {
     const map=new Map();
     for(const t of this.tx){
       if((t.kind!=='buy'&&t.kind!=='sell')||!t.shares) continue;
-      const k=t.symbol||t.name; if(k) map.set(k,Math.abs(t.amount)/Math.abs(t.shares));
+      const k=t.symbol||t.name; if(!k) continue;
+      const px=Math.abs(t.amount)>0.005?Math.abs(t.amount)/Math.abs(t.shares):Math.abs(t.price); // Zuteilung ohne Betrag: Kurs-Spalte
+      if(px>0) map.set(k,px);
     }
     return map;
   }
