@@ -271,14 +271,15 @@ export class Analytics {
       if(!lots.has(k)) lots.set(k,[]);
       const q=lots.get(k);
       if(t.kind==='buy'){ q.push({shares:sh,cost:Analytics.costOf(t)/sh,ts:t.ts}); continue; } // Kaufgebühr zählt zu den Anschaffungskosten
-      let rest=sh, cost=0;
+      let rest=sh, cost=0; const taken=[];
       while(rest>1e-9&&q.length){
         const take=Math.min(q[0].shares,rest);
+        taken.push({shares:take,ts:q[0].ts});
         cost+=take*q[0].cost; q[0].shares-=take; rest-=take;
         if(q[0].shares<=1e-9) q.shift();
       }
       const proceeds=Math.abs(t.amount)-Math.abs(t.fee); // Verkaufsgebühr mindert den Erlös
-      out.push({key:k,name:t.name||k,date:t.date,year:t.year,proceeds,cost,gain:proceeds-cost,assetClass:t.assetClass,incomplete:rest>1e-6});
+      out.push({key:k,name:t.name||k,date:t.date,year:t.year,proceeds,cost,gain:proceeds-cost,assetClass:t.assetClass,incomplete:rest>1e-6,shares:sh,taken});
     }
     return out;
   }

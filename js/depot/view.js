@@ -857,10 +857,19 @@ export class AccountView {
       if(t.kind==='dividend'){ e.div+=t.amount; e.divNet+=add('Dividende/Ausschüttung',t.date,t.name||k,t.amount,tfOf(k),'G'); }
       else if(t.kind==='interest'){ e.int+=t.amount; add('Zinsen',t.date,t.name||'Zinsen',t.amount,0,'G'); }
     }
+    const vc=new VorabCalculator(this.all,this.prices), crCache=new Map();
+    e.vorabCredit=0;
     for(const s of new Analytics(this.all).realized()){
       if(s.year!==year||isCrypto(s.key)) continue;
       const tf=tfOf(s.key,s.assetClass);
-      e.sales++; e.gain+=s.gain; e.gainNet+=add('Verkauf',s.date,s.name,s.gain,tf,isStock(s.key)?'A':'G');
+      // bereits versteuerte Vorabpauschalen (aus Vorjahren) mindern den Veräußerungsgewinn von Fonds
+      let credit=0;
+      if(isFund(s.key)&&s.taken&&!s.merger){
+        const ck=s.key+'|'+s.year; if(!crCache.has(ck)) crCache.set(ck,vc.credits(s.key,+s.year));
+        credit=s.taken.reduce((a,l)=>a+l.shares*VorabCalculator.lotCredit(crCache.get(ck),l),0);
+      }
+      e.vorabCredit+=credit;
+      e.sales++; e.gain+=s.gain-credit; e.gainNet+=add(credit?'Verkauf (abzgl. Vorabpauschale)':'Verkauf',s.date,s.name,s.gain-credit,tf,isStock(s.key)?'A':'G');
       if(s.incomplete) e.incomplete++;
     }
     // Verlustvorträge aus Vorjahren (manuell eingetragen, nur für das laufende Jahr) fließen in die Töpfe ein
@@ -870,7 +879,6 @@ export class AccountView {
       if(cg>0) add('Verlustvortrag allgemein',`${year}-01-01`,'Vortrag aus Vorjahren',-cg,0,'G');
     }
     // Vorabpauschale des Vorjahres (gilt am 2. Januar dieses Jahres als zugeflossen) für alle Fonds
-    const vc=new VorabCalculator(this.all,this.prices);
     const keys=new Set(this.all.filter(t=>t.kind==='buy'||t.kind==='sell').map(t=>t.symbol||t.name));
     for(const k of keys){
       if(!isFund(k)) continue;
@@ -897,7 +905,7 @@ export class AccountView {
       row('Dividenden und Ausschüttungen',e.div,e.divNet)+row('Zinsen',e.int,e.int)+row(`Realisierte Gewinne/Verluste (${e.sales} Verkäufe, FIFO, ohne Krypto)`,e.gain,e.gainNet)+row(`Vorabpauschale ${e.vorabYear} (zum 2. Jan ${e.year} zugeflossen, berechnet)`,e.vorab,e.vorabNet)+
       row('Saldo Verlusttopf Aktien',null,e.potStock)+row('Saldo allgemeiner Topf',null,e.potGeneral)+
       row('Steuerpflichtige Erträge nach Verlustverrechnung',null,e.net,true)+row('Gezahlte Steuern laut CSV (netto, inkl. Erstattungen)',e.taxPaid,null)+row(`Genutzter Freibetrag (höchstens ${Fmt.eur(e.cap)})`,null,e.used,true)+'</tbody></table>'+
-      `<p class="note">Gebühren sind in Einstand und Erlös enthalten. Nicht enthalten: Anrechnung früherer Vorabpauschalen beim Verkauf, Verlustvorträge, Quellensteuer.`+
+      `<p class="note">Gebühren sind in Einstand und Erlös enthalten. Früher versteuerte Vorabpauschalen sind beim Verkauf von Fonds angerechnet${e.vorabCredit?` (${Fmt.eur(e.vorabCredit)})`:''}; nicht enthalten: Verlustvorträge (außer manuell), Quellensteuer.`+
       (e.vorabApprox?` Vorabpauschale: Fondskurse zum 1.1./31.12. aus eigenen Handelskursen bzw. Wochenkursen geschätzt.`:'')+(e.vorabMissing?` <span class="neg">Für ${e.vorabMissing} Fonds war die Vorabpauschale nicht berechenbar.</span>`:'')+
       (e.exhausted?` <b>Es wurde bereits Steuer abgeführt – der Freibetrag gilt als ausgeschöpft (Ansatz: voller Freistellungsauftrag).</b>`:'')+
       (e.incomplete?` <span class="neg">Bei ${e.incomplete} Verkauf/Verkäufen fehlen Käufe in der CSV – der Gewinn ist dort zu hoch.</span>`:'')+'</p>'+
@@ -950,6 +958,7 @@ export class AccountView {
 
     const an=new Analytics(this.all), lotsMap=an.lots();
     // Zeilen als Objekte (Anzeige + Sortierwerte), damit die Tabelle nach jeder Spalte sortierbar ist
+    const vc=new VorabCalculator(this.all,this.prices), nowYear=new Date().getFullYear();
     this.taxRows=an.positions().filter(p=>p.open).map(p=>{
       const k=p.symbol||p.name, lots=lotsMap.get(k)||[];
       const shares=lots.reduce((s,l)=>s+l.shares,0), cost=lots.reduce((s,l)=>s+l.shares*l.cost,0), avg=shares?cost/shares:0;
@@ -963,18 +972,22 @@ export class AccountView {
         <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" title="Kurs überschreiben; leeren für den Online-Kurs" inputmode="decimal"></td>
         <td class="r">${Fmt.eur(cost)}</td>
         <td class="r">${Fmt.eur(avg)}</td>`;
-      const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null,null];
-      if(!price) return {vals,html:`<tr>${html}<td class="r muted" colspan="6">Kurs fehlt</td></tr>`};
-      const stockPos=this.isStockKey(k), gain=shares*price-cost, pct=cost?gain/cost*100:0, plan=calc.plan(lots,price,tf,stockPos);
+      const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null,null,null];
+      if(!price) return {vals,html:`<tr>${html}<td class="r muted" colspan="7">Kurs fehlt</td></tr>`};
+      const stockPos=this.isStockKey(k), gain=shares*price-cost, pct=cost?gain/cost*100:0;
+      // bereits versteuerte Vorabpauschalen (aus Vorjahren) mindern den steuerpflichtigen Gewinn
+      const cr=tf>0||/FUND|ETF/i.test(p.assetClass||'')?vc.credits(k,nowYear):[], lotCr=l=>VorabCalculator.lotCredit(cr,l);
+      const credit=lots.reduce((a,l)=>a+l.shares*lotCr(l),0), taxGain=gain-credit, plan=calc.plan(lots,price,tf,stockPos,lotCr);
       const noGain=plan.all&&plan.gain<=0;
-      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain, taxv=calc.tax(gain,tf,stockPos);
+      const sell=noGain?0:plan.shares, sellAmt=sell*price, realized=noGain?0:plan.gain, taxv=calc.tax(taxGain,tf,stockPos);
       html+=`<td class="r ${Fmt.cls(gain)}">${Fmt.eur(gain)}</td>
         <td class="r ${Fmt.cls(gain)}">${Fmt.num(pct,2)} %</td>
+        <td class="r">${credit?Fmt.eur(credit):'–'}</td>
         <td class="r">${noGain?'–':Fmt.num(sell,4)}${plan.all&&!noGain?' <span class="badge" title="Auch der Komplettverkauf schöpft den Freibetrag nicht aus">alles</span>':''}</td>
         <td class="r"><b>${noGain?'kein Gewinn':Fmt.eur(sellAmt)}</b></td>
         <td class="r">${Fmt.eur(realized*(1-tf))}</td>
         <td class="r">${Fmt.eur(taxv)}</td>`;
-      vals.splice(6,6,gain,pct,sell,sellAmt,realized*(1-tf),taxv);
+      vals.splice(6,7,gain,pct,credit,sell,sellAmt,realized*(1-tf),taxv);
       return {vals,html:`<tr>${html}</tr>`};
     });
     this.drawTaxTable();
@@ -982,7 +995,7 @@ export class AccountView {
 
   /** Positionstabelle der Steuerberechnung zeichnen; Klick auf eine Überschrift sortiert auf-/absteigend */
   drawTaxTable(){
-    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Einstand je Stück','Unreal. Gewinn','Unreal. %','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
+    const heads=['Position','Teilfreistellung','Stück','Kurs','Einstand','Einstand je Stück','Unreal. Gewinn','Unreal. %','abzgl. Vorabpauschale','Stück verkaufen','Verkaufsbetrag','Steuerpfl. Gewinn','Steuer bei Komplettverkauf'];
     const st=this.taxSort||(this.taxSort={i:0,dir:1}), i=st.i;
     // Zeilen ohne Wert (z. B. fehlender Kurs) stehen immer am Ende
     const rows=[...(this.taxRows||[])].sort((a,b)=>{
@@ -991,7 +1004,7 @@ export class AccountView {
       return (x>y?1:x<y?-1:0)*st.dir;
     });
     this.$('taxTable').innerHTML='<thead><tr>'+heads.map((h,n)=>`<th data-i="${n}" class="${n>1?'r':''} sortable">${h}${n===i?(st.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr></thead><tbody>'+
-      (rows.map(r=>r.html).join('')||'<tr><td colspan="12" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
+      (rows.map(r=>r.html).join('')||'<tr><td colspan="13" class="muted">Keine offenen Positionen</td></tr>')+'</tbody>';
   }
 
   /** ISIN-Liste aller Positionen (auch verkaufte, für den Depotverlauf) für den Kursabruf (data/isins.txt) */

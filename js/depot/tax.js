@@ -28,12 +28,12 @@ export class TaxCalculator {
    * Gewinn (nach Teilfreistellung) genau dem Restfreibetrag plus verrechenbarem Verlusttopf entspricht?
    * Rückgabe: {shares, gain, all} – all=true: auch der Komplettverkauf schöpft ihn nicht aus.
    */
-  plan(lots,price,tf,isStock=false){
+  plan(lots,price,tf,isStock=false,credit=null){ // credit(lot): bereits versteuerte Vorabpauschale je Stück, mindert den Gewinn
     const need=(this.remaining+this.lossFor(isStock))/(1-tf); // nötiger Bruttogewinn vor Teilfreistellung
     if(need<=0) return {shares:0,gain:0,all:false};
     let shares=0, gain=0;
     for(const l of lots){
-      const g=price-l.cost; // Gewinn je Stück dieses Lots
+      const g=price-l.cost-(credit?credit(l):0); // Gewinn je Stück dieses Lots (abzgl. angerechneter Vorabpauschale)
       const room=need-gain;
       if(g>0 && g*l.shares>=room){ shares+=room/g; gain+=room; return {shares,gain,all:false}; }
       shares+=l.shares; gain+=g*l.shares;
@@ -106,6 +106,21 @@ export class VorabCalculator {
       const f=(12-(l.ts>=start?new Date(l.ts).getUTCMonth():0))/12; // volle Monate vor dem Kauf mindern anteilig
       basis+=l.shares*P0*0.7*z*f; growth+=l.shares*Math.max(0,P1-P0)*f;
     }
-    return {vorab:Math.max(0,Math.min(basis,growth+dist)-dist),approx};
+    return {vorab:Math.max(0,Math.min(basis,growth+dist)-dist),approx,shares:open.reduce((s,l)=>s+l.shares,0)};
   }
+
+  /**
+   * Bereits versteuerte Vorabpauschalen je Stück (brutto) für Verkäufe in beforeYear: Die Vorabpauschale eines Jahres Y gilt am
+   * 2. Januar Y+1 als zugeflossen und mindert beim späteren Verkauf den Veräußerungsgewinn (§ 19 InvStG).
+   * Rückgabe: [{year, ps, endTs}] – ps = Vorabpauschale je Stück zum Jahresende Y, endTs = Ende von Y (nur davor erworbene Stücke erhalten sie).
+   */
+  credits(key,beforeYear){
+    const out=[];
+    for(const y of Object.keys(VorabCalculator.BASISZINS).map(Number).filter(y=>y<beforeYear)){
+      const r=this.position(key,y); if(r&&r.vorab>0&&r.shares>1e-9) out.push({year:y,ps:r.vorab/r.shares,endTs:Date.UTC(y+1,0,1)-1});
+    }
+    return out;
+  }
+  /** Angerechnete Vorabpauschale je Stück für ein Lot (nur wenn es das Jahresende erlebt hat) */
+  static lotCredit(credits,lot){ return credits.reduce((s,c)=>s+((lot.ts==null||lot.ts<=c.endTs)?c.ps:0),0); }
 }

@@ -20,3 +20,13 @@ const z=Categorizer.categoryOf({counterparty:'Bank',name:'Bank',description:'Abs
 assert.equal(z,'Zinsen');
 assert.equal(Categorizer.categoryOf({counterparty:'ALDI',name:'ALDI',description:'Kartenzahlung',amount:-5},{})==='Zinsen',false);
 console.log('Tax-Tests bestanden');
+
+// Anrechnung bereits versteuerter Vorabpauschalen: mindert den Gewinn je Stück, mehr Stück für denselben Freibetrag
+{
+  const { TaxCalculator } = await import('../js/depot/tax.js');
+  const c=new TaxCalculator(1000,0,0);
+  const lots=()=>[{shares:100,cost:100,ts:0}];
+  const a=c.plan(lots(),120,0,false), b=c.plan(lots(),120,0,false,()=>5);
+  if(Math.abs(a.shares-50)>1e-9||Math.abs(b.shares-1000/15)>1e-9) throw new Error('Vorabpauschale-Anrechnung im Verkaufsplan falsch');
+  console.log('Vorabpauschale-Anrechnung bestanden');
+}
