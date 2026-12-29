@@ -66,7 +66,7 @@ export class AccountView {
       {label:'Gebühr',right:1,val:t=>t.fee,sum:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
       {label:'Steuer',right:1,val:t=>t.tax,sum:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
       {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
-    ],{sortIndex:0,pageSize:Infinity,sumTop:true,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
+    ],{sortIndex:0,sumTop:true,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
   }
 
   /* ---------- Ereignisse ---------- */
@@ -491,7 +491,7 @@ export class AccountView {
       {label:'Empfänger / Absender',val:t=>this.catPayee(t),html:t=>Fmt.esc(this.catPayee(t))},
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
       {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
-    ],{sortIndex:0,sortDir:-1,pageSize:10,searchFn:t=>[t.description,t.name,t.date,t.amount].join(' ').toLowerCase()}).setData(e.rows);
+    ],{sortIndex:0,sortDir:-1,searchFn:t=>[t.description,t.name,t.date,t.amount].join(' ').toLowerCase()}).setData(e.rows);
   }
 
   /** Einzelbuchungen eines Empfängers/Absenders (mit Summenzeile) */
@@ -506,7 +506,7 @@ export class AccountView {
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
       {label:'Kategorie',val:t=>Categorizer.categoryOf(t,catMap,this.extra),html:t=>Fmt.esc(Categorizer.categoryOf(t,catMap,this.extra))},
       {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
-    ],{sortIndex:0,sortDir:-1,pageSize:20,searchFn:t=>[t.description,t.date,t.amount].join(' ').toLowerCase()});
+    ],{sortIndex:0,sortDir:-1,searchFn:t=>[t.description,t.date,t.amount].join(' ').toLowerCase()});
     tbl.setData(rows.filter(t=>dir==='all'||(dir==='in'?t.amount>0:t.amount<0)));
     box.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
@@ -522,7 +522,7 @@ export class AccountView {
       {label:'Empfänger / Absender',val:t=>Categorizer.payeeOf(t),html:t=>Fmt.esc(Categorizer.payeeOf(t))},
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
       {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
-    ],{sortIndex:0,sortDir:-1,pageSize:10,searchFn:t=>[t.description,t.name,t.date].join(' ').toLowerCase()}).setData(rows);
+    ],{sortIndex:0,sortDir:-1,searchFn:t=>[t.description,t.name,t.date].join(' ').toLowerCase()}).setData(rows);
     return this.kpi('Zinserträge',Fmt.eur(inn),'Habenzinsen','pos')+(out<0?this.kpi('Zinsaufwand',Fmt.eur(-out),'Soll-/Dispozinsen'):'');
   }
 

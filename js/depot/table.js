@@ -6,7 +6,7 @@ import { Fmt } from '../util.js';
  */
 export class DataTable {
   constructor(root,cols,opts={}){
-    this.root=root; this.cols=cols; this.pageSize=opts.pageSize||25; this.sumTop=!!opts.sumTop; // pageSize Infinity: alles in einer Liste; sumTop: Summenzeile oberhalb der Zeilen
+    this.root=root; this.cols=cols; this.pageSize=opts.pageSize||Infinity; this.sumTop=!!opts.sumTop; // pageSize Infinity: alles in einer Liste; sumTop: Summenzeile oberhalb der Zeilen
     this.sort={i:opts.sortIndex??0,dir:opts.sortDir??-1};
     this.searchFn=opts.searchFn||(r=>JSON.stringify(r).toLowerCase());
     this.rows=[]; this.page=0; this.q='';
