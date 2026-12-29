@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-28T10:42:32.175Z",
+  "updated": "2026-12-29T01:12:09.865Z",
   "listed": [
     "IE00B4L5Y983",
     "LU0635178014",
@@ -15,96 +15,95 @@
   ],
   "prices": {
     "IE00B4L5Y983": {
-      "price": 131.9944,
+      "price": 132.5232,
       "currency": "EUR",
       "symbol": "IWDA.L",
       "name": "ISHARES III PLC ISHRS CORE MSCI",
-      "asOf": "2026-12-28T10:25:44.000Z",
+      "asOf": "2026-12-28T17:07:59.000Z",
       "converted": true
     },
     "LU0635178014": {
-      "price": 79.54,
+      "price": 79.7,
       "currency": "EUR",
       "symbol": "XDEM.DE",
       "name": "Xtr.(IE) - MSCI World MomentumR",
-      "asOf": "2026-12-28T10:27:03.000Z",
+      "asOf": "2026-12-28T16:35:51.000Z",
       "converted": false
     },
     "LU1781541179": {
-      "price": 79.54,
+      "price": 79.7,
       "currency": "EUR",
       "symbol": "XDEM.DE",
       "name": "Xtr.(IE) - MSCI World MomentumR",
-      "asOf": "2026-12-28T10:27:03.000Z",
+      "asOf": "2026-12-28T16:35:51.000Z",
       "converted": false
     },
     "IE00BK1PV551": {
-      "price": 118.655,
+      "price": 118.995,
       "currency": "EUR",
       "symbol": "XDWL.DE",
       "name": "Xtr.(IE) - MSCI World         R",
-      "asOf": "2026-12-28T10:15:46.000Z",
+      "asOf": "2026-12-28T16:36:05.000Z",
       "converted": false
     },
     "IE00BKM4GZ66": {
-      "price": 43.8984,
+      "price": 44.3648,
       "currency": "EUR",
       "symbol": "EIMI.L",
       "name": "ISHARES PLC ISHARES CORE EM IMI",
-      "asOf": "2026-12-28T09:48:23.000Z",
+      "asOf": "2026-12-28T18:48:32.000Z",
       "converted": true
     },
     "LU0908500753": {
-      "price": 326.35,
+      "price": 328.35,
       "currency": "EUR",
       "symbol": "MEUD.PA",
       "name": "Amundi Core Stoxx Europe 600 UC",
-      "asOf": "2026-12-28T10:21:41.000Z",
+      "asOf": "2026-12-28T16:35:05.000Z",
       "converted": false
     },
     "LU2573966905": {
-      "price": 58.73,
+      "price": 59.38,
       "currency": "EUR",
       "symbol": "LU2573966905.SG",
       "name": "Amundi MSCI Emerging Markets II",
-      "asOf": "2026-12-28T10:15:08.000Z",
+      "asOf": "2026-12-28T20:55:36.000Z",
       "converted": false
     },
     "US30303M1027": {
-      "price": 689.4343,
+      "price": 682.8115,
       "currency": "EUR",
       "symbol": "META",
       "name": "Meta Platforms, Inc.",
-      "asOf": "2026-12-24T18:00:01.000Z",
+      "asOf": "2026-12-28T21:00:01.000Z",
       "converted": true
     },
     "IE000BI8OT95": {
-      "price": 165.82,
+      "price": 166.48,
       "currency": "EUR",
       "symbol": "IE000BI8OT95.SG",
       "name": "Amundi MSCI World UCITS ETF - U",
-      "asOf": "2026-12-28T10:15:02.000Z",
+      "asOf": "2026-12-28T20:55:02.000Z",
       "converted": false
     },
     "US84615Q1031": {
-      "price": 145.1583,
+      "price": 144.6612,
       "currency": "EUR",
       "symbol": "SPCX",
       "name": "Space Exploration Technologies ",
-      "asOf": "2026-12-24T18:00:00.000Z",
+      "asOf": "2026-12-28T21:00:00.000Z",
       "converted": true
     },
     "FR0014010HV4": {
-      "price": 5.303,
+      "price": 5.326,
       "currency": "EUR",
       "symbol": "LVWC.DE",
       "name": "Amu.MSCI Wld(2x)Leveraged ETF A",
-      "asOf": "2026-12-28T10:15:30.000Z",
+      "asOf": "2026-12-28T16:35:51.000Z",
       "converted": false
     }
   },
   "errors": {
-    "LU2573966905": "Verlauf: kein Verlauf",
-    "IE000BI8OT95": "Verlauf: kein Verlauf"
+    "LU2573966905": "Verlauf: kein Verlauf"
   }
 }
