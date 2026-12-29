@@ -10,6 +10,7 @@ const DROPZONE = `
 export const VIEW_HTML = `<header>
   <button id="btnBack" title="Zur Kontenübersicht">Zurück zu den Konten</button>
   <h1 id="accTitle" class="brand"></h1>
+  <span id="stand" class="stand" hidden></span>
   <select id="period" title="Zeitraum"></select>
   <button class="primary" id="btnUpload">Dateien hochladen</button>
   <button id="btnTheme" title="Hell/Dunkel wechseln">Design</button>
@@ -169,6 +170,7 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Ausgaben je Empfänger (Anteil)</h3><div class="chart"><canvas id="cPiePayees"></canvas></div></div>
       <div class="card"><h3>Eingänge je Absender (Anteil)</h3><div class="chart"><canvas id="cPieSenders"></canvas></div></div>
     </div>
+    <div class="card mt" id="catCard"><div class="row between"><h3 class="m0">Kategorien im Überblick</h3><span class="note m0">Klappe eine Kategorie auf: Empfänger/Absender und Buchungen, Zuordnung jederzeit änderbar.</span></div><div id="catOverview" class="mt"></div></div>
     <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="row bulk" id="bulkBar"><select id="bulkCat" title="Kategorie"></select><button id="btnBulk">Auswahl zuweisen</button><input id="newCat" type="text" maxlength="30" placeholder="Neue Kategorie"><button id="btnNewCat">Anlegen</button></div><div class="tbl-wrap" id="payeeTable"></div></div>
     <div class="card mt" id="interestCard" hidden></div>
     <div class="card mt" id="payeeDetail" hidden></div>

@@ -15,6 +15,9 @@ Depot-Auswertung als reine Browser-App (GitHub Pages, ES-Module unter `js/`, Bib
 - **Freibetrag-Rechner:** Je Position wird berechnet, wie viel (FIFO) verkauft werden muss, um den Freistellungsauftrag auszuschöpfen – inkl. Abgeltungsteuer, Soli, Kirchensteuer und Teilfreistellung
 - **Einstand je Stück und Sortierung:** Depot- und Steuertabelle zeigen den Einstand je Stück (Gesamteinstand / Stückzahl, inkl. durch Fusionen übertragener Stücke); die Positionstabelle im Freibetrag-Rechner lässt sich per Klick auf die Überschriften auf-/absteigend sortieren (z. B. nach unrealisiertem Gewinn); Layout nutzt die volle Bildschirmbreite; unrealisierter Gewinn auch in Prozent
 - **Besteuerte Fondsfusion:** Bucht der Broker zur Fusion Steuer (CASH/MERGER mit Steuerbetrag), wird sie wie Verkauf der alten und Kauf der neuen Stücke zum Marktwert behandelt (realisierter Gewinn, neuer Einstand = Marktwert, wie im Trade-Republic-Depot). Ohne Steuerbuchung bleibt der Tausch steuerneutral mit übernommenem Einstand.
+- **Diagramme mit Zeitraum:** Jedes Diagramm hat einen eigenen Umschalter Woche / Monat / Jahr / Gesamt (aktuelle Woche Mo–So, aktueller Monat, aktuelles Jahr); Woche und Monat zeigen Tageswerte, die Auswahl wird je Konto gespeichert.
+- **Datenstand:** Oben rechts steht das Datum der neuesten Buchung mit Alter (grün bis 7 Tage, gelb bis 31 Tage, sonst rot); der Tooltip nennt Depot/CSV und Kontoauszüge getrennt.
+- **Kategorien im Überblick (Reiter Konto):** je Kategorie aufklappbar mit Empfängern/Absendern und allen Buchungen; Zuordnung jederzeit änderbar, eigene Kategorien umbenennen oder löschen.
 
 ## Automatische Kurse
 

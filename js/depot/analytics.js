@@ -32,7 +32,33 @@ export class Analytics {
       default: return t.amount;
     }
   }
-  constructor(tx){
+  /**
+   * Zeitraum eines Diagramms: 'week' (aktuelle Woche Mo–So), 'month' (aktueller Monat), 'year' (aktuelles Jahr), 'all'.
+   * Liefert {from,to,keys,gran} mit Datumsgrenzen als 'JJJJ-MM-TT' und der festen Achse (Tage bzw. Monate); 'all' liefert null.
+   */
+  static rangeInfo(r,now=new Date()){
+    const p=n=>String(n).padStart(2,'0'), ymd=d=>`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+    if(r==='week'){
+      const s=new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()+6)%7)), keys=[];
+      for(let i=0;i<7;i++) keys.push(ymd(new Date(s.getFullYear(),s.getMonth(),s.getDate()+i)));
+      return {from:keys[0],to:keys[6],keys,gran:'day'};
+    }
+    if(r==='month'){
+      const n=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(), keys=[];
+      for(let i=1;i<=n;i++) keys.push(`${now.getFullYear()}-${p(now.getMonth()+1)}-${p(i)}`);
+      return {from:keys[0],to:keys[n-1],keys,gran:'day'};
+    }
+    if(r==='year'){
+      const y=now.getFullYear(), keys=[...Array(12)].map((_,i)=>`${y}-${p(i+1)}`);
+      return {from:`${y}-01-01`,to:`${y}-12-31`,keys,gran:'month'};
+    }
+    return null;
+  }
+  /** Teilmenge der Buchungen im Zeitraum r (bei 'all' unverändert) */
+  static inRange(tx,r){ const i=Analytics.rangeInfo(r); return i?tx.filter(t=>t.date>=i.from&&t.date<=i.to):tx; }
+
+  constructor(tx,range='all'){
+    this.range=range; this.rinfo=Analytics.rangeInfo(range);
     this.tx = tx;
     this.tx.forEach(t=>{ t.kind = Analytics.kind(t); });
     this.pairSplitBuys();
@@ -151,7 +177,15 @@ export class Analytics {
     return s;
   }
   /** Lückenlose Monatsliste vom ersten bis zum letzten Eintrag */
+  /** Achsenschlüssel einer Buchung: Tag (Woche/Monat) oder Monat */
+  keyOf(t){ return this.rinfo&&this.rinfo.gran==='day'?t.date:t.month; }
+  /** Beschriftung der Achse passend zur Granularität */
+  labels(){
+    const day=this.rinfo&&this.rinfo.gran==='day';
+    return this.months().map(k=>day?k.slice(8)+'.'+k.slice(5,7)+'.':Fmt.month(k));
+  }
   months(){
+    if(this.rinfo) return this.rinfo.keys; // feste Achse des Zeitraums (auch ohne Buchungen)
     if(!this.tx.length) return [];
     const ms=this.tx.map(t=>t.month).sort();
     let [y,m]=ms[0].split('-').map(Number); const end=ms[ms.length-1], out=[];
@@ -161,7 +195,7 @@ export class Analytics {
   /** Monatsreihe: Summe von fn(t) über alle t mit pred(t) */
   series(pred,fn){
     const ms=this.months(), idx=new Map(ms.map((m,i)=>[m,i])), vals=ms.map(()=>0);
-    this.tx.forEach(t=>{ if(pred(t)) vals[idx.get(t.month)]+=fn(t); });
+    this.tx.forEach(t=>{ if(pred(t)) { const i=idx.get(this.keyOf(t)); if(i!=null) vals[i]+=fn(t); } });
     return vals;
   }
   kindSeries(kind){ return this.series(t=>t.kind===kind,Analytics.value); }

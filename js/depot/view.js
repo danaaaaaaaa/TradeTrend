@@ -100,6 +100,26 @@ export class AccountView {
     this.$('fDel').onclick=()=>this.deleteSlot();
     this.$('recDir').onchange=()=>this.renderRecurring();
     this.$('bankDir').onchange=()=>this.renderBank();
+    this.host.addEventListener('click',e=>{ // Zeitraum-Umschalter der Diagramme
+      const b=e.target.closest('.rsw button'); if(!b) return;
+      const cfg=this.account.cfg; (cfg.chartRange||={})[b.parentNode.dataset.for]=b.dataset.r;
+      this.persist(); this.render();
+    });
+    // Kategorien-Übersicht: Zuordnung ändern, eigene Kategorien umbenennen/löschen, Buchungen beim Aufklappen laden
+    const co=this.$('catOverview');
+    co.addEventListener('change',e=>{
+      const k=e.target.dataset.payee; if(k==null||this.readonly) return;
+      (this.account.cfg.catMap||={})[k]=e.target.value; this.persist(); this.refresh();
+    });
+    co.addEventListener('click',e=>{
+      const b=e.target.closest('[data-catact]'); if(!b||this.readonly) return;
+      this.editCategory(b.dataset.catact,b.dataset.name);
+    });
+    co.addEventListener('toggle',e=>{
+      const d=e.target; if(!d.dataset||!d.dataset.cat) return;
+      this.catOpen=this.catOpen||new Set(); d.open?this.catOpen.add(d.dataset.cat):this.catOpen.delete(d.dataset.cat);
+      if(d.open) this.fillCategory(d);
+    },true);
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
     this.$('btnDiag').onclick=()=>this.diagnosticExtract();
     // Kategorie eines Empfängers/Absenders ändern
@@ -403,6 +423,60 @@ export class AccountView {
   /** Nach Änderung von Kategorien: Erkennung neu berechnen und alles aktualisieren */
   refresh(){ this.computeExtra(); this.rec=Recurring.detect(this.all,this.account.cfg.catMap||{},this.extra); this.render(); }
 
+  /** Eigene Kategorie umbenennen oder löschen (Zuordnungen ziehen mit bzw. fallen auf die Automatik zurück) */
+  editCategory(act,name){
+    const cfg=this.account.cfg, list=(cfg.customCats||=[]);
+    const remap=(f)=>{ for(const m of [cfg.catMap||{},cfg.purposeMap||{}]) for(const k of Object.keys(m)) if(m[k]===name){ const n=f(); if(n==null) delete m[k]; else m[k]=n; } };
+    if(act==='rename'){
+      const n=(prompt('Neuer Name der Kategorie',name)||'').trim().slice(0,30);
+      if(!n||n===name) return;
+      if(this.cats().includes(n)) return toast('Diese Kategorie gibt es schon');
+      cfg.customCats=list.map(c=>c===name?n:c); remap(()=>n);
+    } else if(act==='delete'){
+      if(!confirm(`Kategorie „${name}“ löschen? Die Zuordnungen fallen auf die automatische Erkennung zurück.`)) return;
+      cfg.customCats=list.filter(c=>c!==name); remap(()=>null);
+    }
+    this.catOpen?.delete(name); this.persist(); this.refresh();
+  }
+
+  /** Kategorien-Übersicht: je Kategorie Kennzahlen; Inhalt (Empfänger/Absender, Buchungen) erst beim Aufklappen */
+  renderCategories(bank,cat,payee){
+    const box=this.$('catOverview'), by=new Map();
+    for(const t of bank){ const c=cat(t), e=by.get(c)||{rows:[],inn:0,out:0}; e.rows.push(t); if(t.amount>0) e.inn+=t.amount; else e.out-=t.amount; by.set(c,e); }
+    for(const c of this.cats()) if(!by.has(c)) by.set(c,{rows:[],inn:0,out:0});
+    this.catData=by; this.catPayee=payee; this.catFn=cat;
+    const list=[...by].sort((a,b)=>(b[1].out+b[1].inn)-(a[1].out+a[1].inn));
+    const maxOut=Math.max(1,...list.map(([,e])=>e.out)), custom=new Set(this.account.cfg.customCats||[]);
+    box.innerHTML=list.map(([c,e])=>`<details class="catrow" data-cat="${Fmt.esc(c)}"${this.catOpen?.has(c)?' open':''}>
+      <summary><span class="cname">${Fmt.esc(c)}</span><span class="muted cn">${e.rows.length} Buchungen</span>
+      <span class="cbar"><i data-w="${(e.out/maxOut*100).toFixed(1)}"></i></span>
+      <span class="cin pos">${e.inn?'+'+Fmt.eur(e.inn):''}</span><span class="cout neg">${e.out?'-'+Fmt.eur(e.out):''}</span></summary>
+      <div class="catbody"></div></details>`).join('');
+    box.querySelectorAll('i[data-w]').forEach(i=>{ i.style.width=i.dataset.w+'%'; }); // per Skript (strikte CSP ohne Inline-Styles)
+    box.querySelectorAll('details[open]').forEach(d=>this.fillCategory(d));
+    this.catCustom=custom;
+  }
+
+  /** Inhalt einer aufgeklappten Kategorie: Empfänger/Absender mit änderbarer Kategorie und alle zugehörigen Buchungen */
+  fillCategory(d){
+    const c=d.dataset.cat, e=this.catData?.get(c), body=d.querySelector('.catbody'); if(!e||!body) return;
+    const by=new Map();
+    for(const t of e.rows){ const k=this.catPayee(t), x=by.get(k)||{n:0,sum:0}; x.n++; x.sum+=t.amount; by.set(k,x); }
+    const opts=cur=>this.cats().map(x=>`<option${x===cur?' selected':''}>${Fmt.esc(x)}</option>`).join('');
+    const rows=[...by].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum));
+    const edit=!this.readonly&&this.catCustom?.has(c)?`<div class="row"><button data-catact="rename" data-name="${Fmt.esc(c)}">Kategorie umbenennen</button><button data-catact="delete" data-name="${Fmt.esc(c)}">Kategorie löschen</button></div>`:'';
+    body.innerHTML=(rows.length?`<table><thead><tr><th>Empfänger / Absender</th><th class="r">Buchungen</th><th class="r">Summe</th><th>Kategorie ändern</th></tr></thead><tbody>`+
+      rows.map(([k,x])=>`<tr><td><button class="link" data-drill="${Fmt.esc(k)}">${Fmt.esc(k)}</button></td><td class="r">${x.n}</td><td class="r ${Fmt.cls(x.sum)}">${Fmt.eur(x.sum)}</td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(c)}</select></td></tr>`).join('')+'</tbody></table>'
+      :'<span class="muted">Keine Buchungen in dieser Kategorie.</span>')+edit+(rows.length?'<h4 class="mt">Buchungen</h4><div class="catTx"></div>':'');
+    if(!rows.length) return;
+    new DataTable(body.querySelector('.catTx'),[
+      {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
+      {label:'Empfänger / Absender',val:t=>this.catPayee(t),html:t=>Fmt.esc(this.catPayee(t))},
+      {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
+      {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
+    ],{sortIndex:0,sortDir:-1,pageSize:10,searchFn:t=>[t.description,t.name,t.date,t.amount].join(' ').toLowerCase()}).setData(e.rows);
+  }
+
   /** Einzelbuchungen eines Empfängers/Absenders (mit Summenzeile) */
   showPayee(name){
     this.drill=name;
@@ -477,6 +551,7 @@ export class AccountView {
     this.$('advFilter').hidden=!has;
     if(has){ this.computeExtra(); this.buildFilterLists(); }
     this.view=this.filtered(); this.an=new Analytics(this.view);
+    this.addRangeSwitches(); this.syncRangeSwitches(); this.renderStand();
     this.applyTabs();
     if(!this.readonly) this.renderData();
     if(!has) return;
@@ -515,17 +590,18 @@ export class AccountView {
       this.kpi('Netto-Einzahlung',Fmt.eur(s.net),'',Fmt.cls(s.net))+this.kpi('Netto investiert',Fmt.eur(s.netInvested),`Käufe ${Fmt.eur(s.buy)}`)+
       this.kpi('Erträge',Fmt.eur(s.income),`Dividenden ${Fmt.eur(s.dividend)}`,'pos')+this.kpi('Gebühren + Steuern',Fmt.eur(s.fees+s.taxes),`Gebühren ${Fmt.eur(s.fees)}`)+
       this.kpi('Transaktionen',Fmt.num(s.count,0),s.first?`${Fmt.date(s.first)} – ${Fmt.date(s.last)}`:'');
-    const dep=this.an.kindSeries('deposit'), wd=this.an.kindSeries('withdrawal');
-    const buy=this.an.kindSeries('buy'), sell=this.an.kindSeries('sell');
-    this.charts.draw('cCum','line',{labels:L,datasets:[
-      {label:'Netto-Einzahlungen',data:this.an.cumulative(dep.map((v,i)=>v-wd[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.25,pointRadius:0},
-      {label:'Netto investiert',data:this.an.cumulative(buy.map((v,i)=>v-sell[i])),borderColor:PALETTE[2],tension:.25,pointRadius:0}]},{legend:1});
-    this.charts.draw('cFlow','bar',{labels:L,datasets:[
-      {label:'Einzahlungen',data:dep,backgroundColor:PALETTE[1]},
-      {label:'Auszahlungen',data:wd.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
-    const types=this.an.groupSum(()=>true,t=>Fmt.label(t.type),t=>Math.abs(t.amount));
+    const a1=this.A('cCum'), dep=a1.kindSeries('deposit'), wd=a1.kindSeries('withdrawal'), buy=a1.kindSeries('buy'), sell=a1.kindSeries('sell');
+    this.charts.draw('cCum','line',{labels:a1.labels(),datasets:[
+      {label:'Netto-Einzahlungen',data:a1.cumulative(dep.map((v,i)=>v-wd[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.25,pointRadius:0},
+      {label:'Netto investiert',data:a1.cumulative(buy.map((v,i)=>v-sell[i])),borderColor:PALETTE[2],tension:.25,pointRadius:0}]},{legend:1});
+    const a2=this.A('cFlow'), dep2=a2.kindSeries('deposit'), wd2=a2.kindSeries('withdrawal');
+    this.charts.draw('cFlow','bar',{labels:a2.labels(),datasets:[
+      {label:'Einzahlungen',data:dep2,backgroundColor:PALETTE[1]},
+      {label:'Auszahlungen',data:wd2.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    const types=this.A('cTypes').groupSum(()=>true,t=>Fmt.label(t.type),t=>Math.abs(t.amount));
     this.charts.draw('cTypes','doughnut',{labels:types.map(x=>x[0]),datasets:[{data:types.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
-    this.charts.draw('cCount','bar',{labels:L,datasets:[{label:'Transaktionen',data:this.an.series(()=>true,()=>1),backgroundColor:PALETTE[0]}]},{plain:1});
+    const a3=this.A('cCount');
+    this.charts.draw('cCount','bar',{labels:a3.labels(),datasets:[{label:'Transaktionen',data:a3.series(()=>true,()=>1),backgroundColor:PALETTE[0]}]},{plain:1});
     const y=this.an.yearly();
     this.$('yearTable').innerHTML='<table><thead><tr>'+['Jahr','Einzahlungen','Auszahlungen','Käufe','Verkäufe','Erträge','Gebühren','Steuern'].map((h,i)=>`<th class="${i?'r':''}">${h}</th>`).join('')+'</tr></thead><tbody>'+
       y.map(r=>`<tr><td>${r.year}</td>${[r.deposit,r.withdrawal,r.buy,r.sell,r.income,r.fees,r.taxes].map(v=>`<td class="r">${Fmt.eur(v)}</td>`).join('')}</tr>`).join('')+'</tbody></table>';
@@ -543,12 +619,13 @@ export class AccountView {
       this.kpi('Ergebnis gesamt',Fmt.eur(tot.total),'unrealisiert + realisiert + Erträge',Fmt.cls(tot.total))+
       this.kpi('Offene Positionen',open.length,`${pos.length} insgesamt`)+this.kpi('Käufe',Fmt.eur(s.buy))+
       this.kpi('Verkäufe',Fmt.eur(s.sell))+this.kpi('Netto investiert',Fmt.eur(s.netInvested));
-    const top=[...pos].filter(p=>p.netInvested>0).sort((a,b)=>b.netInvested-a.netInvested).slice(0,10);
+    const top=[...this.A('cTop').positions()].filter(p=>p.netInvested>0).sort((a,b)=>b.netInvested-a.netInvested).slice(0,10);
     this.charts.draw('cTop','bar',{labels:top.map(p=>p.name.slice(0,26)),datasets:[{label:'Netto investiert',data:top.map(p=>p.netInvested),backgroundColor:PALETTE[0]}]},{horizontal:1});
-    this.charts.draw('cBuySell','bar',{labels:L,datasets:[
-      {label:'Käufe',data:this.an.kindSeries('buy'),backgroundColor:PALETTE[0]},
-      {label:'Verkäufe',data:this.an.kindSeries('sell'),backgroundColor:PALETTE[2]}]},{legend:1});
-    const ac=this.an.groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
+    const a4=this.A('cBuySell');
+    this.charts.draw('cBuySell','bar',{labels:a4.labels(),datasets:[
+      {label:'Käufe',data:a4.kindSeries('buy'),backgroundColor:PALETTE[0]},
+      {label:'Verkäufe',data:a4.kindSeries('sell'),backgroundColor:PALETTE[2]}]},{legend:1});
+    const ac=this.A('cAsset').groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
     this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
     this.renderPositions();
     this.renderHistory();
@@ -605,6 +682,41 @@ export class AccountView {
     return 'Es liegt kein Kurs vor (ISIN fehlt in data/isins.txt oder die Aktualisierung hat noch nicht stattgefunden).';
   }
 
+  /** Datenstand oben rechts: Datum der neuesten Buchung, farbig nach Alter (grün bis 7 Tage, gelb bis 31 Tage, sonst rot) */
+  renderStand(){
+    const el=this.$('stand'), tx=this.all.filter(t=>t.date);
+    el.hidden=!tx.length; if(!tx.length) return;
+    const last=f=>tx.filter(f).reduce((m,t)=>t.date>m?t.date:m,'');
+    const newest=last(()=>true), today=new Date(), d=new Date(newest+'T00:00:00');
+    const days=Math.max(0,Math.floor((new Date(today.getFullYear(),today.getMonth(),today.getDate())-d)/86400000));
+    const bank=last(t=>t.kind==='bankIn'||t.kind==='bankOut'), depot=last(t=>t.kind!=='bankIn'&&t.kind!=='bankOut');
+    el.className='stand '+(days<=7?'ok':days<=31?'warn':'bad');
+    el.innerHTML=`<span class="lbl">Datenstand</span><b>${Fmt.date(newest)}</b><span class="age">${days===0?'heute':days===1?'vor 1 Tag':`vor ${days} Tagen`}</span>`;
+    el.title=`Neueste Buchung${depot?`\nDepot/CSV: ${Fmt.date(depot)}`:''}${bank?`\nKontoauszüge: ${Fmt.date(bank)}`:''}`;
+  }
+
+  /** Gewählter Zeitraum eines Diagramms (pro Diagramm gespeichert): week | month | year | all */
+  rangeOf(id){ return (this.account.cfg.chartRange||{})[id]||'all'; }
+
+  /** Auswertung über die Buchungen im Zeitraum des Diagramms id (list: Ausgangsmenge, Standard = gefilterte Ansicht) */
+  A(id,list=this.view){
+    const r=this.rangeOf(id);
+    return r==='all'&&list===this.view?this.an:new Analytics(Analytics.inRange(list,r),r);
+  }
+
+  /** Setzt je Diagramm einen Umschalter Woche / Monat / Jahr / Gesamt in die Kartenüberschrift (einmalig) */
+  addRangeSwitches(){
+    this.host.querySelectorAll('.card canvas[id]').forEach(cv=>{
+      const card=cv.closest('.card'), h=card.querySelector('h3'); if(!h||card.querySelector('.rsw')) return;
+      const id=cv.id, wrap=document.createElement('div'); wrap.className='rsw'; wrap.dataset.for=id;
+      wrap.innerHTML=[['week','Woche'],['month','Monat'],['year','Jahr'],['all','Gesamt']].map(([k,l])=>`<button type="button" data-r="${k}">${l}</button>`).join('');
+      h.parentNode.insertBefore(wrap,h.nextSibling);
+    });
+  }
+  syncRangeSwitches(){
+    this.host.querySelectorAll('.rsw').forEach(w=>{ const r=this.rangeOf(w.dataset.for); w.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.r===r)); });
+  }
+
   /** Grenzen des gewählten Zeitraums als Zeitstempel [von, bis] */
   periodBounds(){
     const p=this.$('period').value, now=Date.now();
@@ -619,31 +731,37 @@ export class AccountView {
     const clear=()=>{ this.$('kpiHist').innerHTML=''; this.$('histNote').textContent=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); };
     const h=new DepotHistory(this.all,this.prices).compute();
     if(!h) return clear();
-    const [from,to]=this.periodBounds();
-    const idx=h.dates.map((_,i)=>i).filter(i=>h.dates[i]>=from&&h.dates[i]<=to);
-    if(!idx.length) return clear();
+    const idxFor=id=>{
+      const r=this.rangeOf(id), ri=Analytics.rangeInfo(r);
+      const [from,to]=ri?[new Date(ri.from+'T00:00:00').getTime(),new Date(ri.to+'T23:59:59').getTime()]:this.periodBounds();
+      return h.dates.map((_,i)=>i).filter(i=>h.dates[i]>=from&&h.dates[i]<=to);
+    };
+    const idx=idxFor('cHistVal');
+    if(!h.dates.length) return clear();
+    const lab=ix=>ix.map(i=>Fmt.date(new Date(h.dates[i]).toISOString().slice(0,10)));
 
-    const L=idx.map(i=>Fmt.date(new Date(h.dates[i]).toISOString().slice(0,10)));
-    const val=idx.map(i=>h.value[i]), cost=idx.map(i=>h.cost[i]), gain=val.map((v,j)=>v-cost[j]);
     const cur=this.currentPortfolio(), gNow=cur.value-cur.cost, pctNow=cur.cost?gNow/cur.cost*100:0;
     this.$('kpiHist').innerHTML=
       this.kpi('Aktueller Depotwert',Fmt.eur(cur.value),'Wertpapiere, ohne Cash')+
       this.kpi('Einstand (gehaltene Stücke)',Fmt.eur(cur.cost))+
       this.kpi('Unrealisierter Gewinn',Fmt.eur(gNow),`${Fmt.num(pctNow,1)} %`,Fmt.cls(gNow));
 
-    this.charts.draw('cHistVal','line',{labels:L,datasets:[
+    const val=idx.map(i=>h.value[i]), cost=idx.map(i=>h.cost[i]);
+    this.charts.draw('cHistVal','line',{labels:lab(idx),datasets:[
       {label:'Depotwert',data:val,borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0},
       {label:'Einstand',data:cost,borderColor:PALETTE[2],borderDash:[5,4],tension:.2,pointRadius:0}]},{legend:1});
-    this.charts.draw('cHistGain','line',{labels:L,datasets:[
+    const ig=idxFor('cHistGain'), gain=ig.map(i=>h.value[i]-h.cost[i]);
+    this.charts.draw('cHistGain','line',{labels:lab(ig),datasets:[
       {label:'Unrealisierter Gewinn',data:gain,borderColor:PALETTE[0],fill:{target:'origin',above:PALETTE[1]+'33',below:PALETTE[3]+'33'},tension:.2,pointRadius:0}]});
 
     // Wert je Position: die 8 größten einzeln, der Rest als "Übrige"
-    const series=[...h.byKey.entries()].map(([k,arr])=>({k,data:idx.map(i=>arr[i]||0)}));
+    const ip=idxFor('cHistPos');
+    const series=[...h.byKey.entries()].map(([k,arr])=>({k,data:ip.map(i=>arr[i]||0)}));
     series.sort((a,b)=>Math.max(...b.data)-Math.max(...a.data));
     const top=series.slice(0,8), rest=series.slice(8);
     const sets=top.map((s,n)=>({label:(h.names.get(s.k)||s.k).slice(0,22),data:s.data,backgroundColor:PALETTE[n]+'cc',borderColor:PALETTE[n],fill:true,pointRadius:0,tension:.2}));
-    if(rest.length) sets.push({label:'Übrige',data:idx.map((_,j)=>rest.reduce((a,s)=>a+s.data[j],0)),backgroundColor:PALETTE[9]+'cc',borderColor:PALETTE[9],fill:true,pointRadius:0,tension:.2});
-    this.charts.draw('cHistPos','line',{labels:L,datasets:sets},{stacked:1,legend:1});
+    if(rest.length) sets.push({label:'Übrige',data:ip.map((_,j)=>rest.reduce((a,s)=>a+s.data[j],0)),backgroundColor:PALETTE[9]+'cc',borderColor:PALETTE[9],fill:true,pointRadius:0,tension:.2});
+    this.charts.draw('cHistPos','line',{labels:lab(ip),datasets:sets},{stacked:1,legend:1});
 
     const hasHist=Object.keys(this.prices.hist.series||{}).length>0;
     this.$('histNote').textContent=!hasHist
@@ -658,10 +776,12 @@ export class AccountView {
     this.$('kpiIncome').innerHTML=
       this.kpi('Erträge gesamt',Fmt.eur(s.income),'','pos')+this.kpi('Dividenden',Fmt.eur(s.dividend))+this.kpi('Zinsen',Fmt.eur(s.interest))+
       this.kpi('Ø pro Monat',Fmt.eur(L.length?s.income/L.length:0));
-    this.charts.draw('cInc','bar',{labels:L,datasets:[
-      {label:'Dividenden',data:div,backgroundColor:PALETTE[1]},{label:'Zinsen',data:int,backgroundColor:PALETTE[5]}]},{stacked:1,legend:1});
-    this.charts.draw('cIncCum','line',{labels:L,datasets:[{label:'Kumuliert',data:this.an.cumulative(div.map((v,i)=>v+int[i])),borderColor:PALETTE[1],backgroundColor:PALETTE[1]+'22',fill:true,tension:.25,pointRadius:0}]});
-    const top=this.an.groupSum(t=>t.kind==='dividend',t=>t.name||t.symbol,t=>t.amount).slice(0,10);
+    const i1=this.A('cInc'), d1=i1.kindSeries('dividend'), n1=i1.kindSeries('interest');
+    this.charts.draw('cInc','bar',{labels:i1.labels(),datasets:[
+      {label:'Dividenden',data:d1,backgroundColor:PALETTE[1]},{label:'Zinsen',data:n1,backgroundColor:PALETTE[5]}]},{stacked:1,legend:1});
+    const i2=this.A('cIncCum'), d2=i2.kindSeries('dividend'), n2=i2.kindSeries('interest');
+    this.charts.draw('cIncCum','line',{labels:i2.labels(),datasets:[{label:'Kumuliert',data:i2.cumulative(d2.map((v,i)=>v+n2[i])),borderColor:PALETTE[1],backgroundColor:PALETTE[1]+'22',fill:true,tension:.25,pointRadius:0}]});
+    const top=this.A('cDivTop').groupSum(t=>t.kind==='dividend',t=>t.name||t.symbol,t=>t.amount).slice(0,10);
     this.charts.draw('cDivTop','bar',{labels:top.map(x=>x[0].slice(0,26)),datasets:[{label:'Dividenden',data:top.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
   }
 
@@ -670,14 +790,16 @@ export class AccountView {
     this.$('kpiSpend').innerHTML=
       this.kpi('Kartenzahlungen',Fmt.eur(s.card))+this.kpi('Gebühren',Fmt.eur(s.fees))+this.kpi('Steuern',Fmt.eur(s.taxes))+
       this.kpi('Ø Kartenausgaben / Monat',Fmt.eur(L.length?s.card/L.length:0));
-    this.charts.draw('cCard','bar',{labels:L,datasets:[{label:'Kartenzahlungen',data:this.an.kindSeries('card'),backgroundColor:PALETTE[3]}]});
-    const merch=this.an.groupSum(t=>t.kind==='card',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
+    const c1=this.A('cCard');
+    this.charts.draw('cCard','bar',{labels:c1.labels(),datasets:[{label:'Kartenzahlungen',data:c1.kindSeries('card'),backgroundColor:PALETTE[3]}]});
+    const merch=this.A('cMerch').groupSum(t=>t.kind==='card',t=>t.counterparty||t.name||'Unbekannt',Analytics.value).slice(0,10);
     this.charts.draw('cMerch','bar',{labels:merch.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:merch.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
-    const mcc=this.an.groupSum(t=>t.kind==='card',t=>t.mcc?(MCC_LABELS[t.mcc]||'MCC '+t.mcc):'Ohne Branche',Analytics.value).slice(0,10);
+    const mcc=this.A('cMcc').groupSum(t=>t.kind==='card',t=>t.mcc?(MCC_LABELS[t.mcc]||'MCC '+t.mcc):'Ohne Branche',Analytics.value).slice(0,10);
     this.charts.draw('cMcc','doughnut',{labels:mcc.map(x=>x[0]),datasets:[{data:mcc.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
-    this.charts.draw('cCost','bar',{labels:L,datasets:[
-      {label:'Gebühren',data:this.an.series(()=>true,t=>Math.abs(t.fee)),backgroundColor:PALETTE[2]},
-      {label:'Steuern',data:this.an.series(()=>true,t=>Math.abs(t.tax)),backgroundColor:PALETTE[4]}]},{stacked:1,legend:1});
+    const c2=this.A('cCost');
+    this.charts.draw('cCost','bar',{labels:c2.labels(),datasets:[
+      {label:'Gebühren',data:c2.series(()=>true,t=>Math.abs(t.fee)),backgroundColor:PALETTE[2]},
+      {label:'Steuern',data:c2.series(()=>true,t=>Math.abs(t.tax)),backgroundColor:PALETTE[4]}]},{stacked:1,legend:1});
   }
 
 
@@ -882,7 +1004,7 @@ export class AccountView {
     this.renderBalanceCheck();
     const bank=this.view.filter(t=>t.kind==='bankIn'||t.kind==='bankOut');
     const ids=['cBankFlow','cBankBal','cPayees','cSenders','cCats','cPiePayees','cPieSenders'];
-    if(!bank.length){ this.$('kpiBank').innerHTML=''; this.$('interestCard').hidden=true; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
+    if(!bank.length){ this.$('catOverview').innerHTML=''; this.$('kpiBank').innerHTML=''; this.$('interestCard').hidden=true; this.$('payeeTable').innerHTML=''; this.$('purposeTable').innerHTML=''; ids.forEach(id=>{ this.charts.inst[id]?.destroy(); delete this.charts.inst[id]; }); return; }
     const catMap=this.account.cfg.catMap||{}, cat=t=>Categorizer.categoryOf(t,catMap,this.extra), payee=t=>Categorizer.payeeOf(t);
     // Umbuchungen zwischen eigenen Konten/Sparfächern verfälschen Einnahmen und Ausgaben -> getrennt behandeln
     const ext=bank.filter(t=>cat(t)!==Categorizer.INTERNAL), internal=bank.length-ext.length;
@@ -890,14 +1012,15 @@ export class AccountView {
     const inn=an.kindSeries('bankIn'), out=an.kindSeries('bankOut');
     this.$('kpiBank').innerHTML=this.kpi('Eingänge',Fmt.eur(s.bankIn),'ohne Umbuchungen/Sparen','pos')+this.kpi('Ausgaben',Fmt.eur(s.bankOut),'ohne Umbuchungen/Sparen')+
       this.kpi('Saldo',Fmt.eur(s.bankIn-s.bankOut),'',Fmt.cls(s.bankIn-s.bankOut))+this.kpi('Buchungen',Fmt.num(bank.length,0),`davon ${internal} Umbuchungen/Sparen`)+this.interestKpis(bank,cat);
-    this.charts.draw('cBankFlow','bar',{labels:L,datasets:[{label:'Eingänge',data:inn,backgroundColor:PALETTE[1]},{label:'Ausgaben',data:out.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
-    const all=this.an, ai=all.kindSeries('bankIn'), ao=all.kindSeries('bankOut');
-    this.charts.draw('cBankBal','line',{labels:all.months().map(Fmt.month),datasets:[{label:'Kumuliert',data:all.cumulative(ai.map((v,i)=>v-ao[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});
-    const top=(kind)=>an.groupSum(t=>t.kind===kind,payee,Analytics.value).slice(0,10);
-    const payees=top('bankOut'), senders=top('bankIn');
+    const bf=this.A('cBankFlow',ext), bi=bf.kindSeries('bankIn'), bo=bf.kindSeries('bankOut');
+    this.charts.draw('cBankFlow','bar',{labels:bf.labels(),datasets:[{label:'Eingänge',data:bi,backgroundColor:PALETTE[1]},{label:'Ausgaben',data:bo.map(v=>-v),backgroundColor:PALETTE[3]}]},{legend:1});
+    const all=this.A('cBankBal',bank), ai=all.kindSeries('bankIn'), ao=all.kindSeries('bankOut');
+    this.charts.draw('cBankBal','line',{labels:all.labels(),datasets:[{label:'Kumuliert',data:all.cumulative(ai.map((v,i)=>v-ao[i])),borderColor:PALETTE[0],backgroundColor:PALETTE[0]+'22',fill:true,tension:.2,pointRadius:0}]});
+    const top=(id,kind)=>this.A(id,ext).groupSum(t=>t.kind===kind,payee,Analytics.value).slice(0,10);
+    const payees=top('cPayees','bankOut'), senders=top('cSenders','bankIn');
     this.charts.draw('cPayees','bar',{labels:payees.map(x=>x[0].slice(0,26)),datasets:[{label:'Ausgaben',data:payees.map(x=>x[1]),backgroundColor:PALETTE[3]}]},{horizontal:1});
     this.charts.draw('cSenders','bar',{labels:senders.map(x=>x[0].slice(0,26)),datasets:[{label:'Eingänge',data:senders.map(x=>x[1]),backgroundColor:PALETTE[1]}]},{horizontal:1});
-    const cats=an.groupSum(t=>t.kind==='bankOut',cat,Analytics.value);
+    const cats=this.A('cCats',ext).groupSum(t=>t.kind==='bankOut',cat,Analytics.value);
     this.charts.draw('cCats','bar',{labels:cats.map(x=>x[0]),datasets:[{label:'Ausgaben',data:cats.map(x=>x[1]),backgroundColor:PALETTE[2]}]},{horizontal:1});
     // Kuchendiagramme: Anteil der größten Empfänger/Absender, Rest als "Übrige"
     const pie=(id,list)=>{
@@ -905,8 +1028,8 @@ export class AccountView {
       const d=rest>0?[...top,['Übrige',rest]]:top;
       this.charts.draw(id,'doughnut',{labels:d.map(x=>x[0].slice(0,28)),datasets:[{data:d.map(x=>x[1]),backgroundColor:d.map((_,i)=>PALETTE[i%PALETTE.length]),borderWidth:0}]});
     };
-    pie('cPiePayees',an.groupSum(t=>t.kind==='bankOut',payee,Analytics.value));
-    pie('cPieSenders',an.groupSum(t=>t.kind==='bankIn',payee,Analytics.value));
+    pie('cPiePayees',this.A('cPiePayees',ext).groupSum(t=>t.kind==='bankOut',payee,Analytics.value));
+    pie('cPieSenders',this.A('cPieSenders',ext).groupSum(t=>t.kind==='bankIn',payee,Analytics.value));
     // Tabelle: alle Empfänger/Absender mit änderbarer Kategorie (gilt für alle Buchungen dieses Namens)
     const by=new Map();
     const dir=this.$('bankDir').value;
@@ -917,6 +1040,7 @@ export class AccountView {
     const tot=rows.reduce((a,[,e])=>({n:a.n+e.n,sum:a.sum+e.sum}),{n:0,sum:0});
     this.$('payeeTable').innerHTML='<table><thead><tr>'+(this.readonly?'':'<th><input type="checkbox" id="pickAll" title="Alle"></th>')+'<th>Empfänger / Absender</th><th>Kategorie</th><th class="r">Buchungen</th><th class="r">Summe</th></tr></thead><tbody>'+
       rows.map(([k,e])=>`<tr>${this.readonly?'':`<td><input type="checkbox" data-pick="${Fmt.esc(k)}"></td>`}<td><button class="link" data-drill="${Fmt.esc(k)}">${Fmt.esc(k)}</button></td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(e.cat)}</select></td><td class="r">${e.n}</td><td class="r ${Fmt.cls(e.sum)}">${Fmt.eur(e.sum)}</td></tr>`).join('')+`</tbody><tfoot><tr class="sum">${this.readonly?'':'<td></td>'}<td><b>Summe (${rows.length} Empfänger/Absender)</b></td><td></td><td class="r"><b>${tot.n}</b></td><td class="r"><b class="${Fmt.cls(tot.sum)}">${Fmt.eur(tot.sum)}</b></td></tr></tfoot></table>`;
+    this.renderCategories(bank,cat,payee);
     if(this.drill) this.showPayee(this.drill);
     // Verwendungszwecke
     const pt=this.purpose?.terms||[];
@@ -948,7 +1072,9 @@ export class AccountView {
       return `<li><b>${Fmt.esc(r.payee)}</b> (${r.dir==='in'?'Eingang':'Ausgang'}, ${Fmt.esc(r.interval)}): ${Fmt.esc(parts.join('; '))}</li>`;
     }).join('')+'</ul>':'<span class="muted">Keine Auffälligkeiten erkannt.</span>';
     // Diagramm: feste Zahlungen je Monat
-    const months=[...new Set(list.flatMap(r=>Object.keys(r.perMonth)))].sort();
+    const rr=this.rangeOf('cRecFlow'), rinfo=Analytics.rangeInfo(rr==='all'?'all':'year'), cur=Analytics.rangeInfo('month').keys[0].slice(0,7);
+    let months=[...new Set(list.flatMap(r=>Object.keys(r.perMonth)))].sort();
+    if(rr==='year') months=rinfo.keys; else if(rr==='week'||rr==='month') months=[cur]; // feste Zahlungen sind monatlich
     const per=d=>months.map(m=>list.filter(r=>r.dir===d&&!r.internal).reduce((x,r)=>x+(r.perMonth[m]||0),0));
     const ds=[]; if(dir!=='out') ds.push({label:'Eingänge',data:per('in'),backgroundColor:PALETTE[1]}); if(dir!=='in') ds.push({label:'Ausgaben',data:per('out'),backgroundColor:PALETTE[3]});
     this.charts.draw('cRecFlow','bar',{labels:months.map(mn),datasets:ds},{legend:1});
