@@ -127,6 +127,21 @@ export class AccountView {
       if(v) m[k]=v; else delete m[k];
       this.persist(); this.renderAllocation();
     });
+    this.$('recTable').addEventListener('change',e=>{ // Topf einer festen Zahlung wählen
+      const k=e.target.dataset.pot; if(k==null||this.readonly) return;
+      const m=(this.account.cfg.recPots||={});
+      let v=e.target.value;
+      if(v==='__new') v=(prompt('Name des neuen Topfs (z. B. Miete)')||'').trim().slice(0,30);
+      if(v) m[k]=v; else delete m[k];
+      this.persist(); this.renderRecurring();
+    });
+    this.$('potBody').addEventListener('click',e=>{ // Topf umbenennen/auflösen
+      const b=e.target.closest('[data-potact]'); if(!b||this.readonly) return;
+      const m=(this.account.cfg.recPots||={}), name=b.dataset.name;
+      if(b.dataset.potact==='delete'){ if(!confirm(`Topf „${name}“ auflösen? Die Zahlungen bleiben erhalten.`)) return; for(const k of Object.keys(m)) if(m[k]===name) delete m[k]; }
+      else { const n=(prompt('Neuer Name des Topfs',name)||'').trim().slice(0,30); if(!n||n===name) return; for(const k of Object.keys(m)) if(m[k]===name) m[k]=n; }
+      this.persist(); this.renderRecurring();
+    });
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
     this.$('btnDiag').onclick=()=>this.diagnosticExtract();
     // Kategorie eines Empfängers/Absenders ändern
@@ -718,6 +733,41 @@ export class AccountView {
       rows.map(r=>`<tr><td>${Fmt.esc(r.name)}<br><small class="muted">${Fmt.esc(r.key)}</small></td><td class="r">${Fmt.eur(r.value)}</td><td><input list="indexList" data-ix="${Fmt.esc(r.key)}" value="${Fmt.esc(map[r.key]||'')}" placeholder="${Fmt.esc(IndexMapper.indexOf(r.key,r.name,info.get(r.key)?.ac,{}))}"${this.readonly?' disabled':''}></td></tr>`).join('')+'</tbody></table>';
   }
 
+  /* ---------- Töpfe: Summen fester Zahlungen ---------- */
+  static potKey(r){ return `${r.payee}|${r.dir}`; }
+  potOf(r){ return (this.account.cfg.recPots||{})[AccountView.potKey(r)]||''; }
+  potSelect(r){
+    const pots=[...new Set(Object.values(this.account.cfg.recPots||{}))].sort(), cur=this.potOf(r);
+    return `<select data-pot="${Fmt.esc(AccountView.potKey(r))}"${this.readonly?' disabled':''}><option value="">–</option>${pots.map(p=>`<option${p===cur?' selected':''}>${Fmt.esc(p)}</option>`).join('')}<option value="__new">Neuer Topf …</option></select>`;
+  }
+
+  /** Töpfe: je Topf Summe aller bisherigen Zahlungen, Anzahl, Zeitraum, aktueller Monatsbetrag; dazu kumuliertes Diagramm */
+  renderPots(series){
+    const map=this.account.cfg.recPots||{}, pots=new Map();
+    for(const r of series){
+      const p=map[AccountView.potKey(r)]; if(!p) continue;
+      const e=pots.get(p)||{items:[],sum:0,n:0,first:'9999',last:'',monthly:0,dirs:new Set()};
+      const vals=Object.values(r.perMonth), tot=vals.reduce((a,b)=>a+b,0);
+      e.items.push(r); e.sum+=r.dir==='in'?tot:-tot; e.n+=vals.length; e.dirs.add(r.dir);
+      if(r.first<e.first) e.first=r.first; if(r.last>e.last) e.last=r.last;
+      if(r.status==='aktiv') e.monthly+=r.dir==='in'?r.monthly:-r.monthly;
+      pots.set(p,e);
+    }
+    const body=this.$('potBody');
+    body.innerHTML=pots.size?'<table><thead><tr><th>Topf</th><th>Enthaltene Zahlungen</th><th class="r">Zahlungen</th><th class="r">Gesamt bisher</th><th>Zeitraum</th><th class="r">Aktuell / Monat</th><th></th></tr></thead><tbody>'+
+      [...pots].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum)).map(([p,e])=>{
+        const out=e.dirs.size===1&&e.dirs.has('out'), f=v=>Fmt.eur(out?-v:v);  // reine Ausgaben-Töpfe positiv anzeigen
+        return `<tr><td><b>${Fmt.esc(p)}</b></td><td>${e.items.map(r=>Fmt.esc(r.payee)).join(', ')}</td><td class="r">${e.n}</td><td class="r"><b>${f(e.sum)}</b></td><td>${Fmt.date(e.first)} – ${Fmt.date(e.last)}</td><td class="r">${e.monthly?f(e.monthly):'–'}</td><td class="r">${this.readonly?'':`<button class="link" data-potact="rename" data-name="${Fmt.esc(p)}">umbenennen</button> <button class="link" data-potact="delete" data-name="${Fmt.esc(p)}">auflösen</button>`}</td></tr>`;
+      }).join('')+'</tbody></table>':'<span class="muted">Noch keine Töpfe. Wähle in der Spalte „Topf“ der Tabelle oben „Neuer Topf …“, z. B. für Miete oder Versicherungen.</span>';
+    // Kumuliertes Diagramm je Topf (Zeitraum wie bei „Feste Zahlungen pro Monat“)
+    const rr=this.rangeOf('cPots'), cur=Analytics.rangeInfo('month').keys[0].slice(0,7);
+    let months=[...new Set(series.flatMap(r=>Object.keys(r.perMonth)))].sort();
+    if(rr==='year') months=Analytics.rangeInfo('year').keys; else if(rr==='week'||rr==='month') months=[cur];
+    const ds=[...pots].map(([p,e],i)=>{ let c=0; const out=e.dirs.size===1&&e.dirs.has('out');
+      return {label:p,data:months.map(m=>{ c+=e.items.reduce((s,r)=>s+(r.perMonth[m]||0)*(out||r.dir==='in'?1:-1),0); return c; }),borderColor:PALETTE[i%PALETTE.length],backgroundColor:PALETTE[i%PALETTE.length],tension:.25,pointRadius:0}; });
+    this.charts.draw('cPots','line',{labels:months.map(Fmt.month),datasets:ds},{legend:1});
+  }
+
   /** Datenstand oben rechts: Datum der neuesten Buchung, farbig nach Alter (grün bis 7 Tage, gelb bis 31 Tage, sonst rot) */
   renderStand(){
     const el=this.$('stand'), tx=this.all.filter(t=>t.date);
@@ -1111,9 +1161,10 @@ export class AccountView {
       this.kpi('Frei verfügbar / Monat',Fmt.eur(sum('in')-sum('out')),'feste Eingänge minus feste Ausgaben',Fmt.cls(sum('in')-sum('out')))+
       this.kpi('Auffälligkeiten',String(issues.length),issues.length?'siehe Liste unten':'alles regelmäßig',issues.length?'neg':'');
     const st=r=>`<span class="badge ${r.status==='aktiv'?'ok':'bad'}">${Fmt.esc(r.status)}</span>`;
-    this.$('recTable').innerHTML=list.length?'<table><thead><tr><th>Name</th><th>Kategorie</th><th>Art</th><th>Rhythmus</th><th class="r">Betrag</th><th class="r">Pro Monat</th><th>Zuletzt</th><th>Nächste erwartet</th><th>Status</th></tr></thead><tbody>'+
-      list.map(r=>`<tr><td><button class="link" data-drill="${Fmt.esc(r.payee)}" data-from="rec">${Fmt.esc(r.payee)}</button></td><td>${Fmt.esc(r.category)}</td><td>${r.dir==='in'?'Eingang':'Ausgang'}</td><td>${Fmt.esc(r.interval)}</td><td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(r.amount)}</td><td class="r">${Fmt.eur(r.monthly)}</td><td>${Fmt.date(r.last)}</td><td>${r.status==='aktiv'?Fmt.date(r.next):'–'}</td><td>${st(r)}</td></tr>`).join('')+'</tbody></table>'
+    this.$('recTable').innerHTML=list.length?'<table><thead><tr><th>Name</th><th>Kategorie</th><th>Art</th><th>Rhythmus</th><th class="r">Betrag</th><th class="r">Pro Monat</th><th>Zuletzt</th><th>Nächste erwartet</th><th>Status</th><th>Topf</th></tr></thead><tbody>'+
+      list.map(r=>`<tr><td><button class="link" data-drill="${Fmt.esc(r.payee)}" data-from="rec">${Fmt.esc(r.payee)}</button></td><td>${Fmt.esc(r.category)}</td><td>${r.dir==='in'?'Eingang':'Ausgang'}</td><td>${Fmt.esc(r.interval)}</td><td class="r ${r.dir==='in'?'pos':''}">${Fmt.eur(r.amount)}</td><td class="r">${Fmt.eur(r.monthly)}</td><td>${Fmt.date(r.last)}</td><td>${r.status==='aktiv'?Fmt.date(r.next):'–'}</td><td>${st(r)}</td><td>${this.potSelect(r)}</td></tr>`).join('')+'</tbody></table>'
       :'<span class="muted">Keine wiederkehrenden Zahlungen in dieser Richtung erkannt.</span>';
+    this.renderPots(all.filter(r=>!r.internal));
     const mn=m=>Fmt.month(m);
     this.$('recIssues').innerHTML=issues.length?'<ul class="issues">'+issues.map(r=>{
       const parts=[];

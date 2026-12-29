@@ -190,8 +190,10 @@ export const VIEW_HTML = `<header>
         <select id="recDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div>
       <div class="tbl-wrap mt" id="recTable"></div>
     </div>
+    <div class="card mb" id="potCard"><div class="row between"><h3 class="m0">Töpfe: Summe fester Zahlungen</h3><span class="note m0">Ordne feste Zahlungen in der Tabelle oben einem Topf zu (Spalte „Topf“), z. B. „Miete“. Hier siehst du, wie viel dafür insgesamt schon gezahlt wurde.</span></div><div id="potBody" class="mt"></div></div>
     <div class="card mb"><h3>Auffälligkeiten: ausgefallen, beendet, Betrag geändert</h3><div id="recIssues"></div></div>
-    <div class="grid charts"><div class="card"><h3>Feste Zahlungen pro Monat</h3><div class="chart"><canvas id="cRecFlow"></canvas></div></div></div>
+    <div class="grid charts"><div class="card"><h3>Feste Zahlungen pro Monat</h3><div class="chart"><canvas id="cRecFlow"></canvas></div></div>
+      <div class="card"><h3>Töpfe: kumulierte Zahlungen</h3><div class="chart"><canvas id="cPots"></canvas></div></div></div>
     <div class="card"><h3>Monatsübersicht der letzten 12 Monate</h3><div class="tbl-wrap" id="recMatrix"></div></div>
   </section>
 
