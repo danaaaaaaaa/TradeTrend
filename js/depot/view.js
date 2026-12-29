@@ -66,7 +66,7 @@ export class AccountView {
       {label:'Gebühr',right:1,val:t=>t.fee,sum:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
       {label:'Steuer',right:1,val:t=>t.tax,sum:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
       {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
-    ],{sortIndex:0,pageSize:30,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
+    ],{sortIndex:0,pageSize:Infinity,sumTop:true,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
   }
 
   /* ---------- Ereignisse ---------- */
