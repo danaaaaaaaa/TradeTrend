@@ -81,23 +81,48 @@ export class Analytics {
     }
     for(const g of groups.values()) for(const [k,v] of [...g.nets]) if(Math.abs(v)<1e-4) g.nets.delete(k);
     this.transferGroups=[...groups.values()];
+    this.markTaxedTransfers();
+  }
+
+  /**
+   * Besteuerte Fusion: Bucht der Broker zur Fusion Steuer (CASH-Zeile vom Typ MERGER mit Steuerbetrag, bis 14 Tage danach),
+   * gilt der Tausch als Veräußerung der alten und Anschaffung der neuen Stücke zum Marktwert (Trade Republic weist dann
+   * den Marktwert als Einstand aus). Der Marktwert je neuem Stück ist der nächste eigene Handelskurs derselben ISIN.
+   */
+  markTaxedTransfers(){
+    for(const g of this.transferGroups){
+      g.taxed=false; g.values=null;
+      const taxRow=this.tx.find(t=>t.category==='CASH'&&/^MERGER$/i.test(t.type||'')&&Math.abs(t.tax)>0.004&&
+        g.nets.has(t.symbol||t.name)&&t.ts>=g.ts&&t.ts-g.ts<=14*86400000);
+      if(!taxRow) continue;
+      const values=new Map();
+      for(const [k,net] of g.nets){
+        if(net<=0) continue;
+        const trades=this.tx.filter(t=>(t.kind==='buy'||t.kind==='sell')&&(t.symbol||t.name)===k&&t.shares&&Math.abs(t.amount)>0.005);
+        const before=trades.filter(t=>t.ts<=g.ts).pop(), after=trades.find(t=>t.ts>g.ts), ref=before||after;
+        if(ref) values.set(k,net*Math.abs(ref.amount)/Math.abs(ref.shares));
+      }
+      if(values.size===[...g.nets].filter(([,n])=>n>0).length){ g.taxed=true; g.values=values; }
+    }
   }
 
   /** Verarbeitet eine Übertragungsgruppe auf den Lots: Abgänge nach FIFO, Kosten gehen anteilig auf die Zugänge über */
   static applyTransfer(lots,g){
-    let cost=0, oldest=null, ins=0;
+    let cost=0, oldest=null, ins=0, proceeds=0;
     for(const [k,net] of g.nets){
       if(net<0){
         const q=lots.get(k)||[]; let rest=-net;
         while(rest>1e-9&&q.length){ const take=Math.min(q[0].shares,rest); cost+=take*q[0].cost; if(q[0].ts!=null&&(oldest==null||q[0].ts<oldest)) oldest=q[0].ts; q[0].shares-=take; rest-=take; if(q[0].shares<=1e-9) q.shift(); }
       } else ins+=net;
     }
-    if(ins<=0) return;
+    if(ins<=0) return null;
     for(const [k,net] of g.nets){
       if(net<=0) continue;
       if(!lots.has(k)) lots.set(k,[]);
-      lots.get(k).push({shares:net,cost:cost/ins,ts:oldest??g.ts});
+      if(g.taxed){ const v=g.values.get(k); proceeds+=v; lots.get(k).push({shares:net,cost:v/net,ts:g.ts}); } // besteuert: Marktwert als neuer Einstand
+      else lots.get(k).push({shares:net,cost:cost/ins,ts:oldest??g.ts});
     }
+    return g.taxed?{cost,proceeds}:null; // Veräußerungsgewinn der besteuerten Fusion
   }
 
   /**
@@ -198,7 +223,14 @@ export class Analytics {
   realized(){
     const lots=new Map(), out=[], done=new Set();
     for(const t of this.tx){
-      if(t.xfer){ if(!done.has(t.xfer)){ done.add(t.xfer); Analytics.applyTransfer(lots,t.xfer); } continue; }
+      if(t.xfer){
+        if(!done.has(t.xfer)){
+          done.add(t.xfer); const r=Analytics.applyTransfer(lots,t.xfer);
+          if(r){ const olds=[...t.xfer.nets].filter(([,n])=>n<0).map(([k])=>k), o=this.tx.find(x=>(x.symbol||x.name)===olds[0]);
+            out.push({key:olds[0],name:(o&&o.name)||olds[0],date:t.date,year:t.year,proceeds:r.proceeds,cost:r.cost,gain:r.proceeds-r.cost,assetClass:t.assetClass,incomplete:false,merger:true}); }
+        }
+        continue;
+      }
       if(t.kind!=='buy'&&t.kind!=='sell') continue;
       const k=t.symbol||t.name, sh=Math.abs(t.shares);
       if(!k||!sh) continue;

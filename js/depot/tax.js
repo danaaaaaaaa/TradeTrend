@@ -62,7 +62,7 @@ export class VorabCalculator {
       const net=g.nets.get(key); if(!net) continue;
       const olds=[...g.nets].filter(([k,v])=>v<0).map(([k])=>k);
       const oldest=Math.min(g.ts,...this.tx.filter(x=>x.kind==='buy'&&olds.includes(x.symbol||x.name)&&x.ts<g.ts).map(x=>x.ts));
-      events.push({xfer:true,ts:g.ts,net,origin:oldest});
+      events.push({xfer:true,ts:g.ts,net,origin:g.taxed?g.ts:oldest});
     }
     events.sort((a,b)=>a.ts-b.ts);
     const lots=[]; let last0=null, firstIn=null, last1=null;
