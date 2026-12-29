@@ -1,6 +1,7 @@
 import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS, filesFromDrop } from '../util.js';
 import { CsvParser, Transaction } from './csv.js';
 import { Analytics } from './analytics.js';
+import { IndexMapper } from './indexmap.js';
 import { Charts } from './charts.js';
 import { DataTable } from './table.js';
 import { DepotHistory } from './history.js';
@@ -120,6 +121,12 @@ export class AccountView {
       this.catOpen=this.catOpen||new Set(); d.open?this.catOpen.add(d.dataset.cat):this.catOpen.delete(d.dataset.cat);
       if(d.open) this.fillCategory(d);
     },true);
+    this.$('indexTable').addEventListener('change',e=>{ // eigene Index-Zuordnung
+      const k=e.target.dataset.ix; if(k==null||this.readonly) return;
+      const m=(this.account.cfg.indexMap||={}), v=e.target.value.trim().slice(0,40);
+      if(v) m[k]=v; else delete m[k];
+      this.persist(); this.renderAllocation();
+    });
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
     this.$('btnDiag').onclick=()=>this.diagnosticExtract();
     // Kategorie eines Empfängers/Absenders ändern
@@ -638,6 +645,7 @@ export class AccountView {
     const ac=this.A('cAsset').groupSum(t=>t.kind==='buy',t=>t.assetClass||'Sonstige',t=>Math.abs(t.amount));
     this.charts.draw('cAsset','doughnut',{labels:ac.map(x=>x[0]),datasets:[{data:ac.map(x=>x[1]),backgroundColor:PALETTE,borderWidth:0}]});
     this.renderPositions();
+    this.renderAllocation();
     this.renderHistory();
   }
 
@@ -695,6 +703,21 @@ export class AccountView {
     return 'Es liegt kein Kurs vor (ISIN fehlt in data/isins.txt oder die Aktualisierung hat noch nicht stattgefunden).';
   }
 
+  /** Aktuelle Aufteilung der offenen Positionen (Marktwert) nach Anlageklasse und Index; ETFs desselben Index werden zusammengefasst */
+  renderAllocation(){
+    const rows=this.currentPortfolio().rows, map=this.account.cfg.indexMap||{};
+    const info=new Map(); this.all.forEach(t=>{ const k=t.symbol||t.name; if(k&&!info.has(k)) info.set(k,{name:t.name,ac:t.assetClass}); });
+    const sum=(keyFn)=>{ const m=new Map(); rows.forEach(r=>{ const k=keyFn(r); m.set(k,(m.get(k)||0)+r.value); }); return [...m].filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]); };
+    const pie=(id,list)=>this.charts.draw(id,'doughnut',{labels:list.map(x=>x[0].slice(0,32)),datasets:[{data:list.map(x=>x[1]),backgroundColor:list.map((_,i)=>PALETTE[i%PALETTE.length]),borderWidth:0}]});
+    const ac=r=>IndexMapper.classLabel(info.get(r.key)?.ac), ix=r=>IndexMapper.indexOf(r.key,r.name,info.get(r.key)?.ac,map);
+    pie('cAllocClass',sum(ac)); pie('cAllocIndex',sum(ix));
+    // Zuordnungstabelle (nur offene Positionen)
+    const known=[...new Set([...IndexMapper.KNOWN.map(x=>x[1]).filter(Boolean),...rows.map(ix)])];
+    this.$('indexList').innerHTML=known.map(x=>`<option value="${Fmt.esc(x)}">`).join('');
+    this.$('indexTable').innerHTML='<table><thead><tr><th>Position</th><th class="r">Marktwert</th><th>Index (automatisch erkannt oder eigene Zuordnung)</th></tr></thead><tbody>'+
+      rows.map(r=>`<tr><td>${Fmt.esc(r.name)}<br><small class="muted">${Fmt.esc(r.key)}</small></td><td class="r">${Fmt.eur(r.value)}</td><td><input list="indexList" data-ix="${Fmt.esc(r.key)}" value="${Fmt.esc(map[r.key]||'')}" placeholder="${Fmt.esc(IndexMapper.indexOf(r.key,r.name,info.get(r.key)?.ac,{}))}"${this.readonly?' disabled':''}></td></tr>`).join('')+'</tbody></table>';
+  }
+
   /** Datenstand oben rechts: Datum der neuesten Buchung, farbig nach Alter (grün bis 7 Tage, gelb bis 31 Tage, sonst rot) */
   renderStand(){
     const el=this.$('stand'), tx=this.all.filter(t=>t.date);
@@ -719,7 +742,7 @@ export class AccountView {
 
   /** Setzt je Diagramm einen Umschalter Woche / Monat / Jahr / Gesamt in die Kartenüberschrift (einmalig) */
   addRangeSwitches(){
-    this.host.querySelectorAll('.card canvas[id]').forEach(cv=>{
+    this.host.querySelectorAll('.card canvas[id]:not([data-norange])').forEach(cv=>{
       const card=cv.closest('.card'), h=card.querySelector('h3'); if(!h||card.querySelector('.rsw')) return;
       const id=cv.id, wrap=document.createElement('div'); wrap.className='rsw'; wrap.dataset.for=id;
       wrap.innerHTML=[['week','Woche'],['month','Monat'],['year','Jahr'],['all','Gesamt']].map(([k,l])=>`<button type="button" data-r="${k}">${l}</button>`).join('');

@@ -109,7 +109,10 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Top 10 Positionen (netto investiert)</h3><div class="chart"><canvas id="cTop"></canvas></div></div>
       <div class="card"><h3>Käufe &amp; Verkäufe pro Monat</h3><div class="chart"><canvas id="cBuySell"></canvas></div></div>
       <div class="card"><h3>Verteilung nach Anlageklasse (Käufe)</h3><div class="chart"><canvas id="cAsset"></canvas></div></div>
+      <div class="card"><h3>Aktuelle Aufteilung nach Anlageklasse</h3><div class="chart"><canvas id="cAllocClass" data-norange></canvas></div></div>
+      <div class="card"><h3>Aktuelle Aufteilung nach Index</h3><div class="chart"><canvas id="cAllocIndex" data-norange></canvas></div></div>
     </div>
+    <div class="card"><h3>Zuordnung zu Indizes</h3><p class="note">ETFs desselben Index werden im Diagramm zusammengefasst. Die Erkennung läuft über den Namen; bei Bedarf kannst du den Index hier überschreiben (leer lassen = automatisch).</p><div id="indexTable" class="tbl-wrap"></div><datalist id="indexList"></datalist></div>
     <div class="card"><h3>Positionen</h3><div id="posTable"></div></div>
   </section>
 
