@@ -135,6 +135,7 @@ export const VIEW_HTML = `<header>
         </label>
         <label>Verlustvortrag Aktien (€)<br><input type="number" id="taxCarryStock" min="0" step="0.01" value="0"></label>
         <label>Verlustvortrag allgemein (€)<br><input type="number" id="taxCarryGeneral" min="0" step="0.01" value="0"></label>
+        <label class="chk"><input type="checkbox" id="taxVorab"> Bereits versteuerte Vorabpauschale anrechnen (Abschätzung)</label>
         <label>Jahr für Schätzung<br><select id="taxYear"></select></label>
         <button id="btnUsedEstimate" title="Summe aus Dividenden und Zinsen des laufenden Jahres laut CSV, ohne Teilfreistellung">Genutzt aus CSV schätzen</button>
       </div>
@@ -150,6 +151,7 @@ export const VIEW_HTML = `<header>
           <button id="btnIsins" title="Datei für den automatischen Kursabruf (data/isins.txt im Repo)">ISIN-Liste laden</button>
         </div>
       </div>
+      <p id="vorabNote" class="note mt"></p>
       <div class="tbl-wrap mt"><table id="taxTable"></table></div>
       <p class="note m0">
         Jede Zeile gilt für sich: Verkauft wird nur diese Position, sodass der verbleibende Freibetrag genau ausgeschöpft wird. Die Einstandskosten werden nach FIFO aus der CSV berechnet; Splits und andere Kapitalmaßnahmen sind nicht berücksichtigt. Teilfreistellung je Position wählbar (Standard: Aktie 0 %, Fonds 30 %). Kurse lassen sich in der Spalte „Kurs" überschreiben. Verrechnet wird in dieser Reihenfolge: Verlusttöpfe des laufenden Jahres (Aktienverluste nur mit Aktiengewinnen, allgemeine Verluste mit allem; inkl. eingetragenem Vortrag), dann der Restfreibetrag. Gebühren beim Verkauf und die Vorabpauschale bleiben unberücksichtigt. Keine Steuerberatung.
