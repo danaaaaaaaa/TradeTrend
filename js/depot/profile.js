@@ -29,7 +29,7 @@ export class AccountProfile {
     return {
       overview:this.depot||(this.cash&&!this.bank),
       depot:this.depot, income:this.income, tax:this.depot,
-      bank:this.bank, recurring:recurring>0,
+      bank:this.bank, cats:this.bank, recurring:recurring>0,
       spend:this.costs&&!(this.bank&&!this.depot),
       tx:!this.empty, data:true
     };

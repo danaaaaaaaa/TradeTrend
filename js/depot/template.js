@@ -22,6 +22,7 @@ export const VIEW_HTML = `<header>
   <button data-tab="income">Erträge</button>
   <button data-tab="tax">Freibetrag-Rechner</button>
   <button data-tab="bank">Konto</button>
+  <button data-tab="cats">Kategorien</button>
   <button data-tab="recurring">Wiederkehrende Zahlungen</button>
   <button data-tab="spend">Ausgaben &amp; Kosten</button>
   <button data-tab="tx">Transaktionen</button>
@@ -175,10 +176,25 @@ export const VIEW_HTML = `<header>
       <div class="card"><h3>Ausgaben je Empfänger (Anteil)</h3><div class="chart"><canvas id="cPiePayees"></canvas></div></div>
       <div class="card"><h3>Eingänge je Absender (Anteil)</h3><div class="chart"><canvas id="cPieSenders"></canvas></div></div>
     </div>
-    <div class="card mt" id="catCard"><div class="row between"><h3 class="m0">Kategorien im Überblick</h3><span class="note m0">Klappe eine Kategorie auf: Empfänger/Absender und Buchungen, Zuordnung jederzeit änderbar.</span></div><div id="catOverview" class="mt"></div></div>
-    <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="row bulk" id="bulkBar"><select id="bulkCat" title="Kategorie"></select><button id="btnBulk">Auswahl zuweisen</button><input id="newCat" type="text" maxlength="30" placeholder="Neue Kategorie"><button id="btnNewCat">Anlegen</button></div><div class="tbl-wrap" id="payeeTable"></div></div>
     <div class="card mt" id="interestCard" hidden></div>
+  </section>
+
+  <!-- Kategorien: Zuordnung, Mehrfachzuordnung, Projekt-Auswertung -->
+  <section class="tab" id="tab-cats">
+    <div class="card" id="catCard"><div class="row between"><h3 class="m0">Kategorien im Überblick</h3><span class="note m0">Klappe eine Kategorie auf: Empfänger/Absender und Buchungen. Mit „Buchungen hinzufügen“ ordnest du auch andere Buchungen zu, eine Buchung kann mehreren Kategorien angehören.</span></div><div id="catOverview" class="mt"></div></div>
+    <div class="card mt" id="catAdd" hidden></div>
     <div class="card mt" id="payeeDetail" hidden></div>
+    <div class="card mt" id="catAnalysis">
+      <div class="row between"><h3 class="m0">Auswertung einer Kategorie / eines Projekts</h3>
+        <span class="row"><select id="anaCat" title="Kategorie"></select><button id="anaExport">Als CSV exportieren</button></span></div>
+      <p class="note">Alle Buchungen der Kategorie (inklusive der zusätzlich zugeordneten), z. B. für die Kosten einer Renovierung. Der Zeitraum richtet sich nach dem Filter oben.</p>
+      <div class="grid kpis" id="anaKpi"></div>
+      <div class="grid charts">
+        <div class="card"><h3>Kosten pro Monat</h3><div class="chart"><canvas id="cCatMonth"></canvas></div></div>
+        <div class="card"><h3>Anteile je Empfänger</h3><div class="chart"><canvas id="cCatPayees"></canvas></div></div>
+      </div>
+    </div>
+    <div class="card mt"><div class="row between"><h3 class="m0">Empfänger &amp; Absender – Kategorien zuordnen</h3><select id="bankDir" title="Richtung"><option value="all">Eingänge und Ausgänge</option><option value="in">Nur Eingänge</option><option value="out">Nur Ausgänge</option></select></div><p class="note">Die Kategorie wird automatisch vorgeschlagen. Eine Änderung gilt für alle Buchungen mit diesem Namen und bleibt gespeichert.</p><div class="row bulk" id="bulkBar"><select id="bulkCat" title="Kategorie"></select><button id="btnBulk">Auswahl zuweisen</button><input id="newCat" type="text" maxlength="30" placeholder="Neue Kategorie"><button id="btnNewCat">Anlegen</button></div><div class="tbl-wrap" id="payeeTable"></div></div>
     <div class="card mt"><h3>Häufige Verwendungszwecke</h3><p class="note">Begriffe, die in mindestens drei Buchungen vorkommen (z. B. Umbuchung), werden automatisch ausgewertet. Eine Kategorie hier gilt für alle Buchungen mit diesem Begriff, sofern der Empfänger nicht selbst zugeordnet ist.</p><div class="tbl-wrap" id="purposeTable"></div></div>
   </section>
 

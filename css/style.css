@@ -170,3 +170,13 @@ input.px{width:110px}
 /* Lange Listen in Detailbereichen: kein Blättern, stattdessen scrollen mit fixierter Kopfzeile */
 .catTx .tbl-wrap,#payeeDetailTbl .tbl-wrap,#interestTbl .tbl-wrap{max-height:520px;overflow:auto}
 .catTx thead th,#payeeDetailTbl thead th,#interestTbl thead th{position:sticky;top:0;background:var(--card,var(--bg));z-index:1}
+/* Kategorien: Regeln, Hinzufügen-Panel */
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;background:var(--card,transparent);cursor:pointer}
+.chip .x,.catTx .x{border:0;background:transparent;cursor:pointer;color:var(--muted);padding:0 2px}
+.rules{margin:10px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.addf{gap:10px;flex-wrap:wrap;align-items:flex-end}.addf input[type=search]{min-width:280px;flex:1}
+.addlist{max-height:480px;overflow:auto;margin-top:8px}
+.addlist tr[data-k]{cursor:pointer}.addlist tr.sel{background:#4f7cff1a}
+.addlist td.wrap{white-space:normal;max-width:420px}
+.addbar{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;padding:12px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:var(--card,var(--bg))}

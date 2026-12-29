@@ -1,6 +1,8 @@
 import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS, filesFromDrop } from '../util.js';
 import { CsvParser, Transaction } from './csv.js';
 import { Analytics } from './analytics.js';
+import { CategoryMembers } from './members.js';
+import { CategoryAddPanel } from './catadd.js';
 import { IndexMapper } from './indexmap.js';
 import { Charts } from './charts.js';
 import { DataTable } from './table.js';
@@ -65,6 +67,7 @@ export class AccountView {
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
       {label:'Gebühr',right:1,val:t=>t.fee,sum:t=>t.fee,html:t=>t.fee?Fmt.eur(t.fee):''},
       {label:'Steuer',right:1,val:t=>t.tax,sum:t=>t.tax,html:t=>t.tax?Fmt.eur(t.tax):''},
+      {label:'Kategorie',val:t=>this.catLabel(t),html:t=>Fmt.esc(this.catLabel(t))},
       {label:'Beschreibung',val:t=>t.description,html:t=>Fmt.esc(t.description)}
     ],{sortIndex:0,sumTop:true,searchFn:t=>[t.name,t.symbol,t.counterparty,t.description,t.type,t.date].join(' ').toLowerCase()});
   }
@@ -106,6 +109,19 @@ export class AccountView {
       const cfg=this.account.cfg; (cfg.chartRange||={})[b.parentNode.dataset.for]=b.dataset.r;
       this.persist(); this.render();
     });
+    // Panel "Buchungen zu einer Kategorie hinzufügen" (Mehrfachzuordnung)
+    const view=this;
+    this.catAdd=new CategoryAddPanel(this.$('catAdd'),{
+      get cfg(){ return view.account.cfg; },
+      rows:()=>view.all.filter(t=>t.kind==='bankIn'||t.kind==='bankOut'),
+      payeeOf:t=>Categorizer.payeeOf(t),
+      catOf:t=>Categorizer.categoryOf(t,view.account.cfg.catMap||{},view.extra),
+      tokens:t=>Categorizer.tokens(t),
+      onChange:()=>{ view.persist(); view.refresh(); },
+      toast:m=>toast(m)
+    });
+    this.$('anaCat').onchange=()=>{ this.anaCatSel=this.$('anaCat').value; this.renderCatAnalysis(); };
+    this.$('anaExport').onclick=()=>this.exportCategory();
     // Kategorien-Übersicht: Zuordnung ändern, eigene Kategorien umbenennen/löschen, Buchungen beim Aufklappen laden
     const co=this.$('catOverview');
     co.addEventListener('change',e=>{
@@ -114,7 +130,14 @@ export class AccountView {
     });
     co.addEventListener('click',e=>{
       const b=e.target.closest('[data-catact]'); if(!b||this.readonly) return;
-      this.editCategory(b.dataset.catact,b.dataset.name);
+      const a=b.dataset.catact, name=b.dataset.name;
+      if(a==='add') return this.catAdd.open(name);
+      if(a==='rm'){ // Zuordnungsregel oder Einzelbuchung entfernen
+        const m=this.account.cfg.catMembers?.[name]; if(!m) return;
+        const list=m[b.dataset.kind]; const i=list.indexOf(b.dataset.v); if(i>=0) list.splice(i,1);
+        this.persist(); return this.refresh();
+      }
+      this.editCategory(a,name);
     });
     co.addEventListener('toggle',e=>{
       const d=e.target; if(!d.dataset||!d.dataset.cat) return;
@@ -152,7 +175,7 @@ export class AccountView {
     // Empfänger anklicken: Einzelbuchungen anzeigen (auch aus der Liste der wiederkehrenden Zahlungen)
     this.host.addEventListener('click',e=>{
       const d=e.target.closest('[data-drill]'); if(!d) return;
-      if(d.dataset.from==='rec') this.showTab('bank');
+      if(d.dataset.from==='rec') this.showTab('cats');
       this.showPayee(d.dataset.drill);
     });
     this.$('payeeDetail').addEventListener('click',e=>{ if(e.target.closest('[data-close]')){ this.drill=null; this.$('payeeDetail').hidden=true; } });
@@ -464,18 +487,31 @@ export class AccountView {
       if(!n||n===name) return;
       if(this.cats().includes(n)) return toast('Diese Kategorie gibt es schon');
       cfg.customCats=list.map(c=>c===name?n:c); remap(()=>n);
+      if(cfg.catMembers?.[name]){ cfg.catMembers[n]=cfg.catMembers[name]; delete cfg.catMembers[name]; }
     } else if(act==='delete'){
       if(!confirm(`Kategorie „${name}“ löschen? Die Zuordnungen fallen auf die automatische Erkennung zurück.`)) return;
-      cfg.customCats=list.filter(c=>c!==name); remap(()=>null);
+      cfg.customCats=list.filter(c=>c!==name); remap(()=>null); if(cfg.catMembers) delete cfg.catMembers[name];
     }
     this.catOpen?.delete(name); this.persist(); this.refresh();
   }
 
-  /** Kategorien-Übersicht: je Kategorie Kennzahlen; Inhalt (Empfänger/Absender, Buchungen) erst beim Aufklappen */
+  /** Alle Kategorien einer Buchung: Hauptkategorie zuerst, dann zusätzliche Zuordnungen (Mehrfachzuordnung) */
+  catLabel(t){
+    if(t.kind!=='bankIn'&&t.kind!=='bankOut') return '';
+    const cfg=this.account.cfg, p=Categorizer.payeeOf(t), c=Categorizer.categoryOf(t,cfg.catMap||{},this.extra);
+    return [c,...CategoryMembers.extraCats(this.memIdx||new Map(),t,p).filter(x=>x!==c)].join(', ');
+  }
+
+  /** Kategorien-Übersicht: je Kategorie Kennzahlen (inkl. zusätzlich zugeordneter Buchungen); Inhalt erst beim Aufklappen */
   renderCategories(bank,cat,payee){
-    const box=this.$('catOverview'), by=new Map();
-    for(const t of bank){ const c=cat(t), e=by.get(c)||{rows:[],inn:0,out:0}; e.rows.push(t); if(t.amount>0) e.inn+=t.amount; else e.out-=t.amount; by.set(c,e); }
-    for(const c of this.cats()) if(!by.has(c)) by.set(c,{rows:[],inn:0,out:0});
+    const box=this.$('catOverview'), by=new Map(), idx=this.memIdx||new Map();
+    const slot=c=>by.get(c)||by.set(c,{rows:[],how:new Map(),inn:0,out:0}).get(c);
+    for(const t of bank){
+      const c=cat(t); slot(c).rows.push(t);
+      for(const x of idx.keys()){ const h=x!==c&&CategoryMembers.how(idx,x,t,payee(t)); if(h){ const e=slot(x); e.rows.push(t); e.how.set(t.key,h); } }
+    }
+    for(const c of this.cats()) slot(c);
+    for(const e of by.values()) for(const t of e.rows){ if(t.amount>0) e.inn+=t.amount; else e.out-=t.amount; }
     this.catData=by; this.catPayee=payee; this.catFn=cat;
     const list=[...by].sort((a,b)=>(b[1].out+b[1].inn)-(a[1].out+a[1].inn));
     const maxOut=Math.max(1,...list.map(([,e])=>e.out)), custom=new Set(this.account.cfg.customCats||[]);
@@ -487,26 +523,61 @@ export class AccountView {
     box.querySelectorAll('i[data-w]').forEach(i=>{ i.style.width=i.dataset.w+'%'; }); // per Skript (strikte CSP ohne Inline-Styles)
     box.querySelectorAll('details[open]').forEach(d=>this.fillCategory(d));
     this.catCustom=custom;
+    this.renderCatAnalysis();
   }
 
-  /** Inhalt einer aufgeklappten Kategorie: Empfänger/Absender mit änderbarer Kategorie und alle zugehörigen Buchungen */
+  /** Inhalt einer aufgeklappten Kategorie: Regeln, Empfänger/Absender mit änderbarer Kategorie und alle zugehörigen Buchungen */
   fillCategory(d){
     const c=d.dataset.cat, e=this.catData?.get(c), body=d.querySelector('.catbody'); if(!e||!body) return;
+    const ro=this.readonly, cfg=this.account.cfg, m=cfg.catMembers?.[c]||{tx:[],payees:[],terms:[]};
     const by=new Map();
-    for(const t of e.rows){ const k=this.catPayee(t), x=by.get(k)||{n:0,sum:0}; x.n++; x.sum+=t.amount; by.set(k,x); }
+    for(const t of e.rows){ const k=this.catPayee(t), x=by.get(k)||{n:0,extra:0,sum:0}; x.n++; if(e.how.has(t.key)) x.extra++; x.sum+=t.amount; by.set(k,x); }
     const opts=cur=>this.cats().map(x=>`<option${x===cur?' selected':''}>${Fmt.esc(x)}</option>`).join('');
     const rows=[...by].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum));
-    const edit=!this.readonly&&this.catCustom?.has(c)?`<div class="row"><button data-catact="rename" data-name="${Fmt.esc(c)}">Kategorie umbenennen</button><button data-catact="delete" data-name="${Fmt.esc(c)}">Kategorie löschen</button></div>`:'';
-    body.innerHTML=(rows.length?`<table><thead><tr><th>Empfänger / Absender</th><th class="r">Buchungen</th><th class="r">Summe</th><th>Kategorie ändern</th></tr></thead><tbody>`+
-      rows.map(([k,x])=>`<tr><td><button class="link" data-drill="${Fmt.esc(k)}">${Fmt.esc(k)}</button></td><td class="r">${x.n}</td><td class="r ${Fmt.cls(x.sum)}">${Fmt.eur(x.sum)}</td><td><select data-payee="${Fmt.esc(k)}"${this.readonly?' disabled':''}>${opts(c)}</select></td></tr>`).join('')+'</tbody></table>'
-      :'<span class="muted">Keine Buchungen in dieser Kategorie.</span>')+edit+(rows.length?'<h4 class="mt">Buchungen</h4><div class="catTx"></div>':'');
+    const chip=(kind,v,label)=>`<span class="chip">${Fmt.esc(label)}${ro?'':` <button class="x" data-catact="rm" data-name="${Fmt.esc(c)}" data-kind="${kind}" data-v="${Fmt.esc(v)}" title="Entfernen">×</button>`}</span>`;
+    const rules=[...m.payees.map(v=>chip('payees',v,'Empfänger/Absender: '+v)),...m.terms.map(v=>chip('terms',v,'Begriff: '+v))].join(' ')+(m.tx.length?` <span class="muted">${m.tx.length} Einzelbuchung(en) manuell</span>`:'');
+    const own=!ro&&this.catCustom?.has(c)?`<button data-catact="rename" data-name="${Fmt.esc(c)}">Umbenennen</button><button data-catact="delete" data-name="${Fmt.esc(c)}">Löschen</button>`:'';
+    body.innerHTML=`<div class="row">${ro?'':`<button class="primary" data-catact="add" data-name="${Fmt.esc(c)}">Buchungen hinzufügen</button>`}${own}</div>`+
+      (rules?`<div class="rules">${rules}</div>`:'')+
+      (rows.length?`<table><thead><tr><th>Empfänger / Absender</th><th class="r">Buchungen</th><th class="r">Summe</th><th>Hauptkategorie ändern</th></tr></thead><tbody>`+
+      rows.map(([k,x])=>`<tr><td><button class="link" data-drill="${Fmt.esc(k)}" data-from="rec">${Fmt.esc(k)}</button>${x.extra?` <span class="badge" title="Zusätzlich zugeordnet, die Hauptkategorie ist eine andere">zusätzlich${x.extra<x.n?' ('+x.extra+')':''}</span>`:''}</td><td class="r">${x.n}</td><td class="r ${Fmt.cls(x.sum)}">${Fmt.eur(x.sum)}</td><td>${x.extra===x.n?'<span class="muted">–</span>':`<select data-payee="${Fmt.esc(k)}"${ro?' disabled':''}>${opts(c)}</select>`}</td></tr>`).join('')+'</tbody></table>'
+      :'<p class="muted">Noch keine Buchungen in dieser Kategorie.</p>')+(rows.length?'<h4 class="mt">Buchungen</h4><div class="catTx"></div>':'');
     if(!rows.length) return;
     new DataTable(body.querySelector('.catTx'),[
       {label:'Datum',val:t=>t.ts,html:t=>Fmt.date(t.date)},
       {label:'Empfänger / Absender',val:t=>this.catPayee(t),html:t=>Fmt.esc(this.catPayee(t))},
       {label:'Betrag',right:1,val:t=>t.amount,sum:t=>t.amount,html:t=>`<span class="${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</span>`},
-      {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')}
+      {label:'Verwendungszweck',val:t=>t.description||'',html:t=>Fmt.esc(t.description||'')},
+      {label:'Zuordnung',val:t=>e.how.get(t.key)||'',html:t=>{ const h=e.how.get(t.key); return h?`<span class="badge">${Fmt.esc(h)}</span>${h==='Einzelbuchung'&&!ro?` <button class="x" data-catact="rm" data-name="${Fmt.esc(c)}" data-kind="tx" data-v="${Fmt.esc(t.key)}" title="Zuordnung entfernen">×</button>`:''}`:'<span class="muted">automatisch</span>'; }}
     ],{sortIndex:0,sortDir:-1,searchFn:t=>[t.description,t.name,t.date,t.amount].join(' ').toLowerCase()}).setData(e.rows);
+  }
+
+  /** Auswertung einer Kategorie/eines Projekts: Kennzahlen, Kosten pro Monat, Anteile je Empfänger */
+  renderCatAnalysis(){
+    if(!this.catData) return;
+    const sel=this.$('anaCat'), names=[...this.catData].filter(([,e])=>e.rows.length).sort((a,b)=>b[1].out-a[1].out).map(x=>x[0]);
+    if(!names.length){ this.$('anaKpi').innerHTML='<span class="muted">Keine Buchungen.</span>'; return; }
+    if(!names.includes(this.anaCatSel)) this.anaCatSel=(this.account.cfg.customCats||[]).find(c=>names.includes(c))||names[0];
+    sel.innerHTML=names.map(c=>`<option${c===this.anaCatSel?' selected':''}>${Fmt.esc(c)}</option>`).join('');
+    const rows=this.catData.get(this.anaCatSel).rows, out=rows.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0), inn=rows.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
+    const dates=rows.map(t=>t.date).sort();
+    this.$('anaKpi').innerHTML=this.kpi('Kosten (Ausgaben)',Fmt.eur(out),`${rows.filter(t=>t.amount<0).length} Buchungen`)+
+      this.kpi('Erstattungen / Eingänge',Fmt.eur(inn),`${rows.filter(t=>t.amount>0).length} Buchungen`,'pos')+
+      this.kpi('Netto',Fmt.eur(out-inn),'Ausgaben minus Eingänge')+
+      this.kpi('Zeitraum',dates.length?`${Fmt.date(dates[0])} – ${Fmt.date(dates[dates.length-1])}`:'–',`${[...new Set(rows.map(t=>this.catPayee(t)))].length} Empfänger/Absender`);
+    const r=this.rangeOf('cCatMonth'), a=new Analytics(Analytics.inRange(rows,r),r);
+    this.charts.draw('cCatMonth','bar',{labels:a.labels(),datasets:[{label:'Ausgaben',data:a.series(t=>t.amount<0,t=>-t.amount),backgroundColor:PALETTE[3]},{label:'Eingänge',data:a.series(t=>t.amount>0,t=>t.amount),backgroundColor:PALETTE[1]}]},{legend:1});
+    const g=new Analytics(Analytics.inRange(rows,this.rangeOf('cCatPayees'))).groupSum(t=>t.amount<0,this.catPayee,t=>-t.amount);
+    const top=g.slice(0,8), rest=g.slice(8).reduce((s,x)=>s+x[1],0), d=rest>0?[...top,['Übrige',rest]]:top;
+    this.charts.draw('cCatPayees','doughnut',{labels:d.map(x=>x[0].slice(0,28)),datasets:[{data:d.map(x=>x[1]),backgroundColor:d.map((_,i)=>PALETTE[i%PALETTE.length]),borderWidth:0}]});
+  }
+
+  /** Buchungen der ausgewählten Kategorie als CSV (z. B. Renovierungskosten für die Steuererklärung) */
+  exportCategory(){
+    const c=this.anaCatSel, e=this.catData?.get(c); if(!e||!e.rows.length) return;
+    const head=['Datum','Empfänger/Absender','Betrag','Verwendungszweck','Zuordnung'];
+    const rows=[...e.rows].sort((a,b)=>a.ts-b.ts).map(t=>[t.date,this.catPayee(t),String(t.amount).replace('.',','),t.description||'',e.how.get(t.key)||'automatisch']);
+    download(`kategorie-${c.replace(/[^\wäöüÄÖÜß-]+/g,'_')}.csv`,[head,...rows].map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
   }
 
   /** Einzelbuchungen eines Empfängers/Absenders (mit Summenzeile) */
@@ -582,6 +653,7 @@ export class AccountView {
     this.$('tabs').hidden=!has; this.host.querySelectorAll('.tab').forEach(t=>t.hidden=!has);
     this.$('advFilter').hidden=!has;
     if(has){ this.computeExtra(); this.buildFilterLists(); }
+    this.memIdx=CategoryMembers.index(this.account.cfg);
     this.view=this.filtered(); this.an=new Analytics(this.view);
     this.addRangeSwitches(); this.syncRangeSwitches(); this.renderStand();
     this.applyTabs();
