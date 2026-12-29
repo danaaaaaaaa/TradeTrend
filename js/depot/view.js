@@ -206,6 +206,14 @@ export class AccountView {
     };
     this.$('btnReloadPrices').onclick=async()=>{ await this.prices.load(); this.renderTax(); this.renderNow(); this.renderHistory(); toast('Kurse neu geladen'); };
     this.$('btnIsins').onclick=()=>this.exportIsins();
+    this.$('posTable').addEventListener('click',e=>{
+      const k=e.target.closest('[data-pxreset]')?.dataset.pxreset; if(k==null) return;
+      delete cfg.px[k]; this.persist(); this.render();
+    });
+    this.$('taxTable').addEventListener('click',e=>{
+      const k=e.target.closest('[data-pxreset]')?.dataset.pxreset; if(k==null) return;
+      delete cfg.px[k]; this.persist(); this.renderTax(); this.renderNow(); this.renderHistory();
+    });
     this.$('posTable').addEventListener('change',e=>{
       const k=e.target.dataset.px; if(k==null) return;
       const v=parseFloat(e.target.value.replace(',','.'));
@@ -650,9 +658,12 @@ export class AccountView {
   /** Kurs mit Quelle; ohne aktuellen Kurs Eingabefeld für einen manuellen Kurs */
   priceCell(p){
     if(!p.open) return '';
-    const bad=p.source==='letzter Handelskurs';
-    const input=this.readonly?'':`<input class="px" data-px="${Fmt.esc(p.key)}" value="${p.source==='manuell'?Fmt.esc(String(p.price).replace('.',',')):''}" placeholder="Kurs eintragen" inputmode="decimal">`;
-    return `${Fmt.eur(p.price)}<br><small class="${bad?'warn':'muted'}">${Fmt.esc(p.source)}</small>${bad||p.source==='manuell'?'<br>'+input:''}`;
+    const bad=p.source==='letzter Handelskurs', manual=p.source==='manuell', online=this.prices.get(p.key);
+    // Der Online-Kurs wird automatisch geladen; das Feld überschreibt ihn jederzeit, leeren/Zurücksetzen stellt ihn wieder her
+    const input=this.readonly?'':`<input class="px" data-px="${Fmt.esc(p.key)}" value="${manual?Fmt.esc(String(p.price).replace('.',',')):''}" placeholder="Kurs überschreiben" title="Eigenen Kurs eintragen (überschreibt den Online-Kurs); leer lassen für den Online-Kurs" inputmode="decimal">`;
+    const reset=manual&&!this.readonly?` <button class="link" data-pxreset="${Fmt.esc(p.key)}" title="Eigenen Kurs entfernen">zurücksetzen</button>`:'';
+    const note=manual?(online?`Online: ${Fmt.eur(online.price)}`:'kein Online-Kurs'):'';
+    return `${Fmt.eur(p.price)}<br><small class="${bad?'warn':'muted'}">${Fmt.esc(p.source)}${note?' · '+note:''}</small><br>${input}${reset}`;
   }
 
   /** Positionstabelle und Hinweis, wenn Kurse fehlen (dann ist das Ergebnis nur ein Notbehelf) */
@@ -945,11 +956,11 @@ export class AccountView {
       const auto=this.prices.get(k), manual=cfg.px[k], price=manual??(auto&&auto.price);
       const tf=cfg.tf[k]??TaxCalculator.defaultTf(p.assetClass);
       const opts=TaxCalculator.TF_OPTIONS.map(([v,l])=>`<option value="${v}" ${v===tf?'selected':''}>${l}</option>`).join('');
-      const src=manual?'<span class="badge" title="manuell">manuell</span> ':(auto?'':'');
+      const src=manual?`<span class="badge" title="Eigener Kurs überschreibt den Online-Kurs${auto?' ('+Fmt.eur(auto.price)+')':''}">manuell</span> <button class="link" data-pxreset="${Fmt.esc(k)}" title="Eigenen Kurs entfernen, Online-Kurs verwenden">zurücksetzen</button> `:'';
       let html=`<td>${Fmt.esc(p.name)}<br><small class="muted">${Fmt.esc(p.symbol)}</small></td>
         <td><select class="tf" data-k="${Fmt.esc(k)}">${opts}</select></td>
         <td class="r">${Fmt.num(shares)}</td>
-        <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" inputmode="decimal"></td>
+        <td class="r">${src}<input class="px" data-k="${Fmt.esc(k)}" value="${price?+price.toFixed(4):''}" placeholder="Kurs" title="Kurs überschreiben; leeren für den Online-Kurs" inputmode="decimal"></td>
         <td class="r">${Fmt.eur(cost)}</td>
         <td class="r">${Fmt.eur(avg)}</td>`;
       const vals=[p.name.toLowerCase(),tf,shares,price||null,cost,avg,null,null,null,null,null,null];
