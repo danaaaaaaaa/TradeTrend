@@ -1,12 +1,12 @@
 /* ===== Design: ruhig, modern, ohne Emojis. Hell/Dunkel über CSS-Variablen ===== */
 :root{
-  --bg:#f3f5fb;--card:#fff;--text:#16203a;--muted:#667290;--line:#e4e8f2;--accent:#4361ee;--accent2:#7c4dff;
-  --accent-soft:rgba(67,97,238,.09);--pos:#12a150;--neg:#e0364b;--warn:#b45309;
+  --bg:#f3f5fb;--card:#fff;--text:#16203a;--muted:#667290;--line:#e4e8f2;--accent:#2f6fe4;--accent2:#38a8e8;
+  --accent-soft:rgba(47,111,228,.09);--pos:#12a150;--neg:#e0364b;--warn:#b45309;
   --shadow:0 1px 2px rgba(22,32,58,.05),0 8px 24px -12px rgba(22,32,58,.12);--radius:14px;
 }
 [data-theme=dark]{
-  --bg:#0b1020;--card:#141b2f;--text:#e7ebf6;--muted:#8d98b5;--line:#232d48;--accent:#7f95ff;--accent2:#a284ff;
-  --accent-soft:rgba(127,149,255,.12);--pos:#3ddc97;--neg:#ff7a8a;--warn:#f0a35a;--shadow:0 8px 24px -14px rgba(0,0,0,.6);
+  --bg:#0b1020;--card:#141b2f;--text:#e7ebf6;--muted:#8d98b5;--line:#232d48;--accent:#7db0ff;--accent2:#5cc8ff;
+  --accent-soft:rgba(125,176,255,.12);--pos:#3ddc97;--neg:#ff7a8a;--warn:#f0a35a;--shadow:0 8px 24px -14px rgba(0,0,0,.6);
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -106,7 +106,7 @@ td.wrap{white-space:normal;min-width:200px;font-size:12.5px}
 #payeeTable select{min-width:190px}
 
 /* Sperrbildschirm */
-body:has(.lock){background:radial-gradient(900px 500px at 20% -10%,var(--accent-soft),transparent),radial-gradient(700px 500px at 100% 0,rgba(124,77,255,.10),transparent),var(--bg)}
+body:has(.lock){background:radial-gradient(900px 500px at 20% -10%,var(--accent-soft),transparent),radial-gradient(700px 500px at 100% 0,rgba(120,190,240,.14),transparent),var(--bg)}
 .lock{max-width:440px;margin:11vh auto 0;padding:32px}
 .lock h2{margin:6px 0 8px;font-size:22px}
 .lockbrand{font-weight:700;font-size:15px;color:var(--muted)}
@@ -190,29 +190,29 @@ input.px{width:110px}
    (überschreibt die Farben oben; Fallbacks für Browser ohne backdrop-filter)
    ===================================================================== */
 :root{
-  --bg:#eaf0ff;--card:rgba(255,255,255,.52);--card-solid:#fbfcff;--line:rgba(110,125,175,.20);
+  --bg:#eef3fa;--card:rgba(255,255,255,.55);--card-solid:#fbfcff;--line:rgba(110,125,175,.20);
   --glass-edge:rgba(255,255,255,.75);--glass-hi:rgba(255,255,255,.85);--glass-blur:blur(22px) saturate(1.7);
   --shadow:0 1px 1px rgba(22,32,58,.04),0 12px 32px -14px rgba(40,60,130,.28);--radius:20px;
-  --accent-soft:rgba(67,97,238,.11);
+  --accent-soft:rgba(47,111,228,.11);
 }
 [data-theme=dark]{
-  --bg:#070b17;--card:rgba(30,40,72,.42);--card-solid:#141b2f;--line:rgba(255,255,255,.10);
+  --bg:#14171c;--card:rgba(52,57,66,.42);--card-solid:#1d2026;--text:#e8ebf0;--muted:#98a1b0;--line:rgba(255,255,255,.10);
   --glass-edge:rgba(255,255,255,.16);--glass-hi:rgba(255,255,255,.14);
-  --shadow:0 1px 1px rgba(0,0,0,.2),0 16px 36px -16px rgba(0,0,0,.7);--accent-soft:rgba(127,149,255,.16);
+  --shadow:0 1px 1px rgba(0,0,0,.2),0 16px 36px -16px rgba(0,0,0,.7);--accent-soft:rgba(125,176,255,.16);
 }
 html{background:var(--bg)}
 body{background:transparent;min-height:100vh}
 /* farbiger, weicher Hintergrund, durch den die Glasflächen schimmern */
 body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;
-  background:radial-gradient(40% 38% at 12% 10%,rgba(67,97,238,.34),transparent 70%),
-             radial-gradient(36% 34% at 88% 8%,rgba(124,77,255,.28),transparent 70%),
-             radial-gradient(40% 40% at 78% 92%,rgba(0,190,255,.22),transparent 70%),
-             radial-gradient(34% 34% at 8% 88%,rgba(255,110,170,.18),transparent 70%)}
+  background:radial-gradient(40% 38% at 12% 10%,rgba(47,111,228,.26),transparent 70%),
+             radial-gradient(36% 34% at 88% 8%,rgba(120,190,240,.30),transparent 70%),
+             radial-gradient(40% 40% at 78% 92%,rgba(90,200,250,.20),transparent 70%),
+             radial-gradient(34% 34% at 8% 88%,rgba(170,200,230,.30),transparent 70%)}
 [data-theme=dark] body::before{
-  background:radial-gradient(40% 38% at 12% 10%,rgba(67,97,238,.38),transparent 70%),
-             radial-gradient(36% 34% at 88% 8%,rgba(124,77,255,.32),transparent 70%),
-             radial-gradient(40% 40% at 78% 92%,rgba(0,150,220,.22),transparent 70%),
-             radial-gradient(34% 34% at 8% 88%,rgba(220,70,140,.16),transparent 70%)}
+  background:radial-gradient(40% 38% at 12% 10%,rgba(90,130,190,.20),transparent 70%),
+             radial-gradient(36% 34% at 88% 8%,rgba(110,125,145,.20),transparent 70%),
+             radial-gradient(40% 40% at 78% 92%,rgba(70,120,170,.16),transparent 70%),
+             radial-gradient(34% 34% at 8% 88%,rgba(80,90,105,.28),transparent 70%)}
 
 header{background:color-mix(in srgb,var(--card-solid) 38%,transparent);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);
   border-bottom:1px solid var(--glass-edge);box-shadow:0 1px 0 var(--line),0 10px 30px -22px rgba(40,60,130,.4)}
@@ -226,7 +226,7 @@ header{background:color-mix(in srgb,var(--card-solid) 38%,transparent);backdrop-
 .card .card{background:rgba(255,255,255,.22);box-shadow:inset 0 1px 0 var(--glass-hi);backdrop-filter:none}
 [data-theme=dark] .card .card{background:rgba(255,255,255,.04)}
 .lock{padding:34px;border-radius:26px}
-.acc:hover{transform:translateY(-3px);box-shadow:var(--shadow),0 20px 40px -18px rgba(67,97,238,.45),inset 0 1px 0 var(--glass-hi)}
+.acc:hover{transform:translateY(-3px);box-shadow:var(--shadow),0 20px 40px -18px rgba(47,111,228,.45),inset 0 1px 0 var(--glass-hi)}
 .big .kpi::before{width:3px;border-radius:3px;opacity:.9}
 
 /* Bedienelemente als kleine Glasflächen */
@@ -245,7 +245,7 @@ nav{padding-top:16px}
 nav button{background:transparent;border:1px solid transparent}
 nav button:hover{background:rgba(255,255,255,.35);border-color:var(--glass-edge)}
 nav button.active{background:rgba(255,255,255,.62);border:1px solid var(--glass-edge);color:var(--accent);
-  box-shadow:inset 0 1px 0 var(--glass-hi),0 6px 16px -8px rgba(67,97,238,.45);backdrop-filter:blur(12px)}
+  box-shadow:inset 0 1px 0 var(--glass-hi),0 6px 16px -8px rgba(47,111,228,.45);backdrop-filter:blur(12px)}
 [data-theme=dark] nav button:hover{background:rgba(255,255,255,.08)}
 [data-theme=dark] nav button.active{background:rgba(255,255,255,.14)}
 .rsw{background:rgba(120,135,180,.18);backdrop-filter:blur(8px)}
@@ -266,7 +266,7 @@ tfoot td,tr.sum td{background:rgba(255,255,255,.28)}[data-theme=dark] tfoot td,[
 [data-theme=dark] .catrow{background:rgba(255,255,255,.04)}
 .catrow[open] summary{background:rgba(255,255,255,.35)}[data-theme=dark] .catrow[open] summary{background:rgba(255,255,255,.07)}
 .addbar{background:color-mix(in srgb,var(--card-solid) 55%,transparent);border-color:var(--glass-edge);border-radius:16px}
-.addlist tr.sel{background:rgba(67,97,238,.16)}
+.addlist tr.sel{background:rgba(47,111,228,.16)}
 .stand{background:rgba(255,255,255,.4);border-color:var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi)}
 .stand.ok{background:rgba(46,158,106,.16)}.stand.warn{background:rgba(217,154,27,.18)}.stand.bad{background:rgba(212,72,63,.16)}
 .dz{background:linear-gradient(180deg,rgba(255,255,255,.4),rgba(255,255,255,.08));border-radius:22px;backdrop-filter:blur(14px)}

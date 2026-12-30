@@ -1,5 +1,5 @@
 /** Gemeinsame Konstanten und Hilfsfunktionen */
-export const PALETTE = ['#4f6df5','#16a34a','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16','#f97316','#64748b','#14b8a6','#a855f7'];
+export const PALETTE = ['#3b82f6','#16a34a','#f59e0b','#ef4444','#0ea5e9','#06b6d4','#64748b','#84cc16','#f97316','#1e40af','#14b8a6','#94a3b8'];
 export const TYPE_LABELS = {CUSTOMER_INBOUND:'Einzahlung',CUSTOMER_OUTBOUND:'Auszahlung',BUY:'Kauf',SELL:'Verkauf',DIVIDEND:'Dividende',DISTRIBUTION:'Ausschüttung',EARNINGS:'Vorabpauschale',TAX_OPTIMIZATION:'Steuerkorrektur',INTEREST_PAYMENT:'Zinsen',CARD_TRANSACTION:'Kartenzahlung',BANK_IN:'Gutschrift (Konto)',BANK_OUT:'Belastung (Konto)'};
 export const MCC_LABELS = {5411:'Supermärkte',5812:'Restaurants',5814:'Fast Food',5541:'Tankstellen',5542:'Tankstellen',4111:'Nahverkehr',4121:'Taxi',5912:'Apotheken',5311:'Kaufhäuser',5999:'Einzelhandel',7011:'Hotels',4511:'Fluglinien',5499:'Lebensmittel',5651:'Bekleidung',4814:'Telekom',5942:'Bücher',5817:'Digitale Güter',5815:'Digitale Medien',7832:'Kino'};
 
