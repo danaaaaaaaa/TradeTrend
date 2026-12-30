@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {Recurring} from '../js/depot/recurring.js';
+import {AutoPots} from '../js/depot/autopots.js';
+let n=0; const mk=(date,amount,cp,desc)=>({key:'k'+n++,ts:Date.parse(date+'T12:00:00Z'),date,month:date.slice(0,7),amount,counterparty:cp,name:cp,description:desc||'',kind:amount>0?'bankIn':'bankOut'});
+const tx=[];
+for(let m=1;m<=8;m++){ const mm=String(m).padStart(2,'0');
+  tx.push(mk(`2026-${mm}-01`,-950,'Vermieter Müller','Miete Wohnung August'));
+  tx.push(mk(`2026-${mm}-03`,-600,'Sparkasse Darlehen',`Darlehen 123 Zinsen: ${(200-m).toFixed(2).replace('.',',')} EUR Tilgung : ${(400+m).toFixed(2).replace('.',',')}`));
+  tx.push(mk(`2026-${mm}-05`,-12.99,'Netflix International'));
+  tx.push(mk(`2026-${mm}-07`,-40,'Irgendwer','Dauerauftrag'));
+  tx.push(mk(`2026-${mm}-09`,2500,'Firma GmbH','Gehalt'));
+}
+const {series}=Recurring.detect(tx), key=r=>`${r.payee}|${r.dir}`;
+const a=AutoPots.assign(series,key);
+console.log([...a.names],[...a.loans.keys()]);
+assert.equal(a.names.get(key(series.find(s=>s.payee.startsWith('Vermieter')))),'Miete');
+assert.equal(a.names.get(key(series.find(s=>s.payee.startsWith('Netflix')))),'Abos & Streaming');
+assert.equal(a.names.get(key(series.find(s=>s.payee==='Firma')||series.find(s=>s.payee.startsWith('Firma')))),'Gehalt & Rente');
+assert.equal(a.loans.size,1);
+const items=AutoPots.loanItems(a), by=l=>items.find(i=>i.pot===l).item;
+assert.deepEqual(items.map(i=>i.pot),['Kredit: Gesamtzahlung','Kredit: Zins','Kredit: Tilgung']);
+assert.equal(by('Kredit: Gesamtzahlung').perMonth['2026-01'],600);
+assert.equal(by('Kredit: Zins').perMonth['2026-01'],199);
+assert.equal(by('Kredit: Tilgung').perMonth['2026-02'],402);
+assert.ok(!a.names.has(key(series.find(s=>s.payee.startsWith('Irgendwer'))||{payee:'x',dir:'out'})));
+assert.equal(AutoPots.num('1.234,56'),1234.56);
+console.log('AutoPots-Tests bestanden');

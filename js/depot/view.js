@@ -1,5 +1,6 @@
 import { Fmt, PALETTE, MCC_LABELS, $, toast, download, csvCell, LIMITS, filesFromDrop } from '../util.js';
 import { CsvParser, Transaction } from './csv.js';
+import { AutoPots } from './autopots.js';
 import { Analytics } from './analytics.js';
 import { CategoryMembers } from './members.js';
 import { CategoryAddPanel } from './catadd.js';
@@ -161,9 +162,13 @@ export class AccountView {
     });
     this.$('potBody').addEventListener('click',e=>{ // Topf umbenennen/auflösen
       const b=e.target.closest('[data-potact]'); if(!b||this.readonly) return;
-      const m=(this.account.cfg.recPots||={}), name=b.dataset.name;
-      if(b.dataset.potact==='delete'){ if(!confirm(`Topf „${name}“ auflösen? Die Zahlungen bleiben erhalten.`)) return; for(const k of Object.keys(m)) if(m[k]===name) delete m[k]; }
-      else { const n=(prompt('Neuer Name des Topfs',name)||'').trim().slice(0,30); if(!n||n===name) return; for(const k of Object.keys(m)) if(m[k]===name) m[k]=n; }
+      const m=(this.account.cfg.recPots||={}), name=b.dataset.name, info=this.potInfo?.get(name);
+      if(b.dataset.potact==='delete'){ if(!confirm(`Topf „${name}“ auflösen? Die Zahlungen bleiben erhalten.`)) return;
+        for(const k of Object.keys(m)) if(m[k]===name) delete m[k];
+        for(const k of info?.keys||[]) if(!m[k]) m[k]=AutoPots.NONE;   // automatisch zugeordnete Zahlungen nicht erneut einsortieren
+      } else { const n=(prompt('Neuer Name des Topfs',name)||'').trim().slice(0,30); if(!n||n===name) return;
+        for(const k of Object.keys(m)) if(m[k]===name) m[k]=n;
+        for(const k of info?.keys||[]) if(!m[k]||m[k]===AutoPots.NONE) m[k]=n; }
       this.persist(); this.renderRecurring();
     });
     this.$('btnExportCsv').onclick=()=>this.exportCsv();
@@ -808,30 +813,39 @@ export class AccountView {
 
   /* ---------- Töpfe: Summen fester Zahlungen ---------- */
   static potKey(r){ return `${r.payee}|${r.dir}`; }
-  potOf(r){ return (this.account.cfg.recPots||{})[AccountView.potKey(r)]||''; }
+  /** Auswahl in der Spalte "Topf": automatisch (Standard), kein Topf, vorhandener oder neuer Topf */
   potSelect(r){
-    const pots=[...new Set(Object.values(this.account.cfg.recPots||{}))].sort(), cur=this.potOf(r);
-    return `<select data-pot="${Fmt.esc(AccountView.potKey(r))}"${this.readonly?' disabled':''}><option value="">–</option>${pots.map(p=>`<option${p===cur?' selected':''}>${Fmt.esc(p)}</option>`).join('')}<option value="__new">Neuer Topf …</option></select>`;
+    const key=AccountView.potKey(r), map=this.account.cfg.recPots||{}, cur=map[key]||'';
+    const auto=this.auto?.names.get(key)||(this.auto?.loans.has(key)?'Kredit: Gesamt, Zins, Tilgung':'');
+    const pots=[...new Set([...Object.values(map).filter(v=>v!==AutoPots.NONE),...(this.auto?.names.values()||[])])].sort();
+    return `<select data-pot="${Fmt.esc(key)}"${this.readonly?' disabled':''}><option value="">${auto?'Automatisch: '+Fmt.esc(auto):'–'}</option>${auto?`<option value="${AutoPots.NONE}"${cur===AutoPots.NONE?' selected':''}>Kein Topf</option>`:''}${pots.map(p=>`<option${p===cur?' selected':''}>${Fmt.esc(p)}</option>`).join('')}<option value="__new">Neuer Topf …</option></select>`;
   }
 
-  /** Töpfe: je Topf Summe aller bisherigen Zahlungen, Anzahl, Zeitraum, aktueller Monatsbetrag; dazu kumuliertes Diagramm */
+  /** Töpfe: je Topf Summe aller bisherigen Zahlungen, Anzahl, Zeitraum, aktueller Monatsbetrag; dazu kumuliertes Diagramm.
+   *  Befüllt wird automatisch (Schlagwörter, Kredite mit Zins/Tilgung) oder manuell; manuell hat Vorrang. */
   renderPots(series){
-    const map=this.account.cfg.recPots||{}, pots=new Map();
-    for(const r of series){
-      const p=map[AccountView.potKey(r)]; if(!p) continue;
-      const e=pots.get(p)||{items:[],sum:0,n:0,first:'9999',last:'',monthly:0,dirs:new Set()};
+    const map=this.account.cfg.recPots||{}, pots=new Map(), auto=this.auto||AutoPots.assign(series,AccountView.potKey);
+    const add=(p,r,key,isAuto,loan)=>{
+      const e=pots.get(p)||{items:[],sum:0,n:0,first:'9999',last:'',monthly:0,dirs:new Set(),keys:new Set(),auto:isAuto,loan};
       const vals=Object.values(r.perMonth), tot=vals.reduce((a,b)=>a+b,0);
-      e.items.push(r); e.sum+=r.dir==='in'?tot:-tot; e.n+=vals.length; e.dirs.add(r.dir);
+      e.items.push(r); e.sum+=r.dir==='in'?tot:-tot; e.n+=vals.length; e.dirs.add(r.dir); e.keys.add(key);
       if(r.first<e.first) e.first=r.first; if(r.last>e.last) e.last=r.last;
       if(r.status==='aktiv') e.monthly+=r.dir==='in'?r.monthly:-r.monthly;
       pots.set(p,e);
+    };
+    for(const r of series){
+      const key=AccountView.potKey(r), m=map[key]; if(m===AutoPots.NONE||auto.loans.has(key)&&!m) continue;
+      const p=m||auto.names.get(key); if(p) add(p,r,key,!m,false);
     }
+    for(const l of AutoPots.loanItems(auto)) if(!map[l.key]) add(l.pot,l.item,l.key,true,true);
     const body=this.$('potBody');
     body.innerHTML=pots.size?'<table><thead><tr><th>Topf</th><th>Enthaltene Zahlungen</th><th class="r">Zahlungen</th><th class="r">Gesamt bisher</th><th>Zeitraum</th><th class="r">Aktuell / Monat</th><th></th></tr></thead><tbody>'+
       [...pots].sort((a,b)=>Math.abs(b[1].sum)-Math.abs(a[1].sum)).map(([p,e])=>{
         const out=e.dirs.size===1&&e.dirs.has('out'), f=v=>Fmt.eur(out?-v:v);  // reine Ausgaben-Töpfe positiv anzeigen
-        return `<tr><td><b>${Fmt.esc(p)}</b></td><td>${e.items.map(r=>Fmt.esc(r.payee)).join(', ')}</td><td class="r">${e.n}</td><td class="r"><b>${f(e.sum)}</b></td><td>${Fmt.date(e.first)} – ${Fmt.date(e.last)}</td><td class="r">${e.monthly?f(e.monthly):'–'}</td><td class="r">${this.readonly?'':`<button class="link" data-potact="rename" data-name="${Fmt.esc(p)}">umbenennen</button> <button class="link" data-potact="delete" data-name="${Fmt.esc(p)}">auflösen</button>`}</td></tr>`;
-      }).join('')+'</tbody></table>':'<span class="muted">Noch keine Töpfe. Wähle in der Spalte „Topf“ der Tabelle oben „Neuer Topf …“, z. B. für Miete oder Versicherungen.</span>';
+        const names=[...new Set(e.items.map(r=>r.payee))].map(Fmt.esc).join(', ');
+        return `<tr><td><b>${Fmt.esc(p)}</b>${e.auto?' <span class="badge ok" title="automatisch erkannt">auto</span>':''}</td><td>${names}</td><td class="r">${e.n}</td><td class="r"><b>${f(e.sum)}</b></td><td>${Fmt.date(e.first)} – ${Fmt.date(e.last)}</td><td class="r">${e.monthly?f(e.monthly):'–'}</td><td class="r">${this.readonly?'':`${e.loan?'':`<button class="link" data-potact="rename" data-name="${Fmt.esc(p)}">umbenennen</button> `}<button class="link" data-potact="delete" data-name="${Fmt.esc(p)}">auflösen</button>`}</td></tr>`;
+      }).join('')+'</tbody></table>':'<span class="muted">Noch keine Töpfe erkannt. Sobald feste Zahlungen wie Miete, Versicherungen, Abos oder Kredite vorliegen, entstehen Töpfe automatisch. Eigene Töpfe wählst du in der Spalte „Topf“ der Tabelle oben.</span>';
+    this.potInfo=pots;
     // Kumuliertes Diagramm je Topf (Zeitraum wie bei „Feste Zahlungen pro Monat“)
     const rr=this.rangeOf('cPots'), cur=Analytics.rangeInfo('month').keys[0].slice(0,7);
     let months=[...new Set(series.flatMap(r=>Object.keys(r.perMonth)))].sort();
@@ -1258,6 +1272,7 @@ export class AccountView {
   /* ---------- Wiederkehrende Zahlungen: Verträge, Abos, Gehalt, Ausfälle ---------- */
   renderRecurring(){
     const dir=this.$('recDir').value, all=this.rec.series;
+    this.auto=AutoPots.assign(all.filter(r=>!r.internal),AccountView.potKey);   // automatische Töpfe
     const list=all.filter(r=>dir==='all'||r.dir===dir);
     const fixed=list.filter(r=>!r.internal&&r.status==='aktiv');
     const sum=d=>fixed.filter(r=>r.dir===d).reduce((x,r)=>x+r.monthly,0);

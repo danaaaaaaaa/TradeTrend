@@ -67,9 +67,11 @@ export class Recurring {
     const sample=list[list.length-1], payee=Categorizer.payeeOf(sample);
     const monthly=amt/iv.months;
     const perMonth={}; months.forEach((m,i)=>{ perMonth[m]=amts[i]; });
-    return {payee,dir,category:Categorizer.categoryOf(sample,catMap,extra),interval:iv.key,intervalMonths:iv.months,amount:amt,monthly,
+    const res={payee,dir,category:Categorizer.categoryOf(sample,catMap,extra),interval:iv.key,intervalMonths:iv.months,amount:amt,monthly,
       count:list.length,first:list[0].date,last:last.date,next:new Date(next).toISOString().slice(0,10),status,missing,changed,perMonth,
       internal:Categorizer.categoryOf(sample,catMap,extra)===Categorizer.INTERNAL};
+    Object.defineProperty(res,'txs',{value:list});   // Buchungen der Serie (nicht persistiert)
+    return res;
   }
   static _yearly(byMonth){ const m=[...byMonth.keys()].sort(); return m.length===2&&m[0].slice(5)===m[1].slice(5); }
 }
