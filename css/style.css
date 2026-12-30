@@ -180,3 +180,106 @@ input.px{width:110px}
 .addlist tr[data-k]{cursor:pointer}.addlist tr.sel{background:#4f7cff1a}
 .addlist td.wrap{white-space:normal;max-width:420px}
 .addbar{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;padding:12px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:var(--card,var(--bg))}
+
+/* Hinweis auf mögliche doppelte Buchungen */
+.dupbar{margin:12px 22px 0;padding:10px 16px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:14px;background:color-mix(in srgb,var(--warn) 10%,transparent);font-size:13.5px}
+.dupbar summary{cursor:pointer}.dupbar table{margin-top:8px}
+
+/* =====================================================================
+   Liquid Glass: transparente Flächen, Unschärfe, feine Lichtkanten
+   (überschreibt die Farben oben; Fallbacks für Browser ohne backdrop-filter)
+   ===================================================================== */
+:root{
+  --bg:#eaf0ff;--card:rgba(255,255,255,.52);--card-solid:#fbfcff;--line:rgba(110,125,175,.20);
+  --glass-edge:rgba(255,255,255,.75);--glass-hi:rgba(255,255,255,.85);--glass-blur:blur(22px) saturate(1.7);
+  --shadow:0 1px 1px rgba(22,32,58,.04),0 12px 32px -14px rgba(40,60,130,.28);--radius:20px;
+  --accent-soft:rgba(67,97,238,.11);
+}
+[data-theme=dark]{
+  --bg:#070b17;--card:rgba(30,40,72,.42);--card-solid:#141b2f;--line:rgba(255,255,255,.10);
+  --glass-edge:rgba(255,255,255,.16);--glass-hi:rgba(255,255,255,.14);
+  --shadow:0 1px 1px rgba(0,0,0,.2),0 16px 36px -16px rgba(0,0,0,.7);--accent-soft:rgba(127,149,255,.16);
+}
+html{background:var(--bg)}
+body{background:transparent;min-height:100vh}
+/* farbiger, weicher Hintergrund, durch den die Glasflächen schimmern */
+body::before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;
+  background:radial-gradient(40% 38% at 12% 10%,rgba(67,97,238,.34),transparent 70%),
+             radial-gradient(36% 34% at 88% 8%,rgba(124,77,255,.28),transparent 70%),
+             radial-gradient(40% 40% at 78% 92%,rgba(0,190,255,.22),transparent 70%),
+             radial-gradient(34% 34% at 8% 88%,rgba(255,110,170,.18),transparent 70%)}
+[data-theme=dark] body::before{
+  background:radial-gradient(40% 38% at 12% 10%,rgba(67,97,238,.38),transparent 70%),
+             radial-gradient(36% 34% at 88% 8%,rgba(124,77,255,.32),transparent 70%),
+             radial-gradient(40% 40% at 78% 92%,rgba(0,150,220,.22),transparent 70%),
+             radial-gradient(34% 34% at 8% 88%,rgba(220,70,140,.16),transparent 70%)}
+
+header{background:color-mix(in srgb,var(--card-solid) 38%,transparent);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);
+  border-bottom:1px solid var(--glass-edge);box-shadow:0 1px 0 var(--line),0 10px 30px -22px rgba(40,60,130,.4)}
+
+.card,.lock,.catrow,.dupbar,.addbar,.stand{
+  backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur)}
+.card,.lock{background:linear-gradient(145deg,rgba(255,255,255,.30),rgba(255,255,255,0) 55%),var(--card);
+  border:1px solid var(--glass-edge);border-radius:var(--radius);
+  box-shadow:var(--shadow),inset 0 1px 0 var(--glass-hi),inset 0 0 0 1px rgba(255,255,255,.05)}
+[data-theme=dark] .card,[data-theme=dark] .lock{background:linear-gradient(145deg,rgba(255,255,255,.07),rgba(255,255,255,0) 55%),var(--card)}
+.card .card{background:rgba(255,255,255,.22);box-shadow:inset 0 1px 0 var(--glass-hi);backdrop-filter:none}
+[data-theme=dark] .card .card{background:rgba(255,255,255,.04)}
+.lock{padding:34px;border-radius:26px}
+.acc:hover{transform:translateY(-3px);box-shadow:var(--shadow),0 20px 40px -18px rgba(67,97,238,.45),inset 0 1px 0 var(--glass-hi)}
+.big .kpi::before{width:3px;border-radius:3px;opacity:.9}
+
+/* Bedienelemente als kleine Glasflächen */
+button,select,input[type=search],input[type=number],input[type=date],input[type=text],input[type=password],input.px,textarea{
+  background:rgba(255,255,255,.45);border:1px solid var(--glass-edge);border-radius:12px;
+  box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 2px rgba(22,32,58,.05);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+[data-theme=dark] button,[data-theme=dark] select,[data-theme=dark] input[type=search],[data-theme=dark] input[type=number],[data-theme=dark] input[type=date],
+[data-theme=dark] input[type=text],[data-theme=dark] input[type=password],[data-theme=dark] input.px,[data-theme=dark] textarea{background:rgba(255,255,255,.07)}
+button:hover{background:rgba(255,255,255,.7);border-color:color-mix(in srgb,var(--accent) 40%,var(--glass-edge))}
+[data-theme=dark] button:hover{background:rgba(255,255,255,.14)}
+button.primary{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 92%,#fff),color-mix(in srgb,var(--accent2) 92%,#fff));border-color:rgba(255,255,255,.35);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 8px 20px -8px var(--accent)}
+button.link,button.chip .x,.chip button,.rsw button,.catTx .x,nav button,.seg span{backdrop-filter:none;box-shadow:none}
+button.link{background:none;border:0}
+nav{padding-top:16px}
+nav button{background:transparent;border:1px solid transparent}
+nav button:hover{background:rgba(255,255,255,.35);border-color:var(--glass-edge)}
+nav button.active{background:rgba(255,255,255,.62);border:1px solid var(--glass-edge);color:var(--accent);
+  box-shadow:inset 0 1px 0 var(--glass-hi),0 6px 16px -8px rgba(67,97,238,.45);backdrop-filter:blur(12px)}
+[data-theme=dark] nav button:hover{background:rgba(255,255,255,.08)}
+[data-theme=dark] nav button.active{background:rgba(255,255,255,.14)}
+.rsw{background:rgba(120,135,180,.18);backdrop-filter:blur(8px)}
+.rsw button.on{background:rgba(255,255,255,.75);color:var(--text);box-shadow:0 1px 4px rgba(22,32,58,.18)}
+[data-theme=dark] .rsw button.on{background:rgba(255,255,255,.18)}
+.seg{background:rgba(120,135,180,.16)}.seg input:checked+span{background:rgba(255,255,255,.8);color:var(--accent)}
+[data-theme=dark] .seg input:checked+span{background:rgba(255,255,255,.2);color:#fff}
+.chips{background:rgba(255,255,255,.4)}[data-theme=dark] .chips{background:rgba(255,255,255,.06)}
+.chip{background:rgba(255,255,255,.5);border:1px solid var(--glass-edge);color:var(--text)}
+[data-theme=dark] .chip{background:rgba(255,255,255,.1)}
+
+/* Tabellen: transparent, feine Linien, fixierte Köpfe mit Glas */
+th,td{border-bottom:1px solid var(--line)}
+tbody tr:hover{background:rgba(255,255,255,.32)}[data-theme=dark] tbody tr:hover{background:rgba(255,255,255,.06)}
+tfoot td,tr.sum td{background:rgba(255,255,255,.28)}[data-theme=dark] tfoot td,[data-theme=dark] tr.sum td{background:rgba(255,255,255,.06)}
+.catTx thead th,#payeeDetailTbl thead th,#interestTbl thead th,.addlist thead th{background:color-mix(in srgb,var(--card-solid) 55%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.catrow{background:rgba(255,255,255,.28);border:1px solid var(--glass-edge);border-radius:16px}
+[data-theme=dark] .catrow{background:rgba(255,255,255,.04)}
+.catrow[open] summary{background:rgba(255,255,255,.35)}[data-theme=dark] .catrow[open] summary{background:rgba(255,255,255,.07)}
+.addbar{background:color-mix(in srgb,var(--card-solid) 55%,transparent);border-color:var(--glass-edge);border-radius:16px}
+.addlist tr.sel{background:rgba(67,97,238,.16)}
+.stand{background:rgba(255,255,255,.4);border-color:var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi)}
+.stand.ok{background:rgba(46,158,106,.16)}.stand.warn{background:rgba(217,154,27,.18)}.stand.bad{background:rgba(212,72,63,.16)}
+.dz{background:linear-gradient(180deg,rgba(255,255,255,.4),rgba(255,255,255,.08));border-radius:22px;backdrop-filter:blur(14px)}
+.dz-tags span{background:rgba(255,255,255,.45);border-color:var(--glass-edge)}
+[data-theme=dark] .dz-tags span{background:rgba(255,255,255,.08)}
+#toast{background:color-mix(in srgb,var(--text) 78%,transparent);backdrop-filter:blur(16px);border:1px solid var(--glass-edge)}
+.warnbox{backdrop-filter:blur(14px)}
+
+/* Fallbacks: ohne Unschärfe-Unterstützung oder bei reduzierter Transparenz deckende Flächen */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  :root{--card:rgba(255,255,255,.92)}[data-theme=dark]{--card:rgba(24,32,58,.94)}header{background:var(--card-solid)}
+}
+@media (prefers-reduced-transparency:reduce){
+  :root{--card:#ffffff}[data-theme=dark]{--card:#141b2f}
+  .card,header,.lock,nav button.active,button,select,input{backdrop-filter:none;-webkit-backdrop-filter:none}
+}

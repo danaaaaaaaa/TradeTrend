@@ -120,6 +120,7 @@ export class AccountView {
       onChange:()=>{ view.persist(); view.refresh(); },
       toast:m=>toast(m)
     });
+    this.$('dupNote').addEventListener('click',e=>this.dupClick(e));
     this.$('anaCat').onchange=()=>{ this.anaCatSel=this.$('anaCat').value; this.renderCatAnalysis(); };
     this.$('anaExport').onclick=()=>this.exportCategory();
     // Kategorien-Übersicht: Zuordnung ändern, eigene Kategorien umbenennen/löschen, Buchungen beim Aufklappen laden
@@ -655,7 +656,7 @@ export class AccountView {
     if(has){ this.computeExtra(); this.buildFilterLists(); }
     this.memIdx=CategoryMembers.index(this.account.cfg);
     this.view=this.filtered(); this.an=new Analytics(this.view);
-    this.addRangeSwitches(); this.syncRangeSwitches(); this.renderStand();
+    this.addRangeSwitches(); this.syncRangeSwitches(); this.renderStand(); this.renderDuplicates();
     this.applyTabs();
     if(!this.readonly) this.renderData();
     if(!has) return;
@@ -838,6 +839,39 @@ export class AccountView {
     const ds=[...pots].map(([p,e],i)=>{ let c=0; const out=e.dirs.size===1&&e.dirs.has('out');
       return {label:p,data:months.map(m=>{ c+=e.items.reduce((s,r)=>s+(r.perMonth[m]||0)*(out||r.dir==='in'?1:-1),0); return c; }),borderColor:PALETTE[i%PALETTE.length],backgroundColor:PALETTE[i%PALETTE.length],tension:.25,pointRadius:0}; });
     this.charts.draw('cPots','line',{labels:months.map(Fmt.month),datasets:ds},{legend:1});
+  }
+
+  /* ---------- Hinweis auf mögliche doppelte Buchungen ---------- */
+  /** Gruppen gleicher Buchungen (Datum, Betrag, Stück, Wertpapier, Empfänger, Verwendungszweck); nicht als gewollt markierte */
+  findDuplicates(){
+    const norm=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').trim().slice(0,70), ok=new Set(this.account.cfg.dupOk||[]), g=new Map();
+    for(const t of this.all){
+      if(!t.date||(!t.amount&&!t.shares)||t.category==='CORPORATE_ACTION') continue; // Fusionen/Tausch buchen bewusst mehrere gleiche Zeilen
+      const sig=[t.date,t.amount,t.shares||0,t.symbol||'',norm(Categorizer.payeeOf(t)),norm(t.description)].join('|');
+      (g.get(sig)||g.set(sig,[]).get(sig)).push(t);
+    }
+    return [...g].filter(([sig,l])=>l.length>1&&!ok.has(sig)).map(([sig,l])=>({sig,rows:l,srcs:new Set(l.map(t=>t.src||'')).size}));
+  }
+  renderDuplicates(){
+    const box=this.$('dupNote'), groups=this.findDuplicates(), n=groups.reduce((s,g)=>s+g.rows.length-1,0);
+    this.dups=groups; box.hidden=!groups.length||this.readonly; if(box.hidden) return;
+    const open=box.querySelector('details')?.open;
+    const src=t=>this.account.log.find(l=>l.id===t.src)?.name||'unbekannt';
+    box.innerHTML=`<details${open?' open':''}><summary><b>Mögliche doppelte Buchungen:</b> ${groups.length} Gruppe(n), ${n} Buchung(en) vermutlich zu viel <span class="muted">– Details anzeigen</span></summary>
+      <p class="note">Gleiches Datum, gleicher Betrag, gleicher Empfänger und Verwendungszweck. Das kann ein doppelter Import sein (z. B. Kontoauszug und CSV derselben Zeit), aber auch echt (zweimal derselbe Einkauf am selben Tag). Prüfe die Gruppen: „Doppelte löschen“ behält je Gruppe eine Buchung, „Ist korrekt“ blendet den Hinweis für diese Gruppe aus.</p>
+      <table><thead><tr><th>Datum</th><th>Empfänger / Absender</th><th class="r">Betrag</th><th>Verwendungszweck</th><th>Quelle</th><th class="r">Anzahl</th><th></th></tr></thead><tbody>`+
+      groups.map((g,i)=>{ const t=g.rows[0]; return `<tr><td>${Fmt.date(t.date)}</td><td>${Fmt.esc(Categorizer.payeeOf(t))}</td><td class="r ${Fmt.cls(t.amount)}">${Fmt.eur(t.amount)}</td><td class="wrap">${Fmt.esc(t.description||t.name||'')}</td>
+        <td class="wrap">${Fmt.esc([...new Set(g.rows.map(src))].join(', '))}${g.srcs>1?' <span class="badge bad" title="Aus verschiedenen Importen">verschiedene Importe</span>':''}</td><td class="r">${g.rows.length}×</td>
+        <td class="r"><button data-dup="del" data-i="${i}">Doppelte löschen</button> <button data-dup="ok" data-i="${i}">Ist korrekt</button></td></tr>`; }).join('')+'</tbody></table></details>';
+  }
+  async dupClick(e){
+    const b=e.target.closest('[data-dup]'); if(!b||this.readonly) return;
+    const g=this.dups[+b.dataset.i]; if(!g) return;
+    if(b.dataset.dup==='ok'){ (this.account.cfg.dupOk||=[]).push(g.sig); await this.persist(); return this.render(); }
+    if(!confirm(`${g.rows.length-1} doppelte Buchung(en) löschen und eine behalten?`)) return;
+    const drop=new Set(g.rows.slice(1).map(t=>t.key)); // die erste (älteste Quelle) bleibt
+    this.account.tx=this.account.tx.filter(t=>!drop.has(t.key));
+    await this.persist(); this.reload(); toast('Doppelte Buchungen gelöscht');
   }
 
   /** Datenstand oben rechts: Datum der neuesten Buchung, farbig nach Alter (grün bis 7 Tage, gelb bis 31 Tage, sonst rot) */

@@ -16,6 +16,7 @@ export const VIEW_HTML = `<header>
   <button id="btnTheme" title="Hell/Dunkel wechseln">Design</button>
   <button id="btnLock" title="App sperren">Sperren</button>
 </header>
+<div id="dupNote" class="dupbar" hidden></div>
 <nav id="tabs">
   <button data-tab="overview" class="active">Übersicht</button>
   <button data-tab="depot">Depot</button>
