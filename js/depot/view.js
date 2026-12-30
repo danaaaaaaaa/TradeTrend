@@ -519,7 +519,7 @@ export class AccountView {
     box.innerHTML=list.map(([c,e])=>`<details class="catrow" data-cat="${Fmt.esc(c)}"${this.catOpen?.has(c)?' open':''}>
       <summary><span class="cname">${Fmt.esc(c)}</span><span class="muted cn">${e.rows.length} Buchungen</span>
       <span class="cbar"><i data-w="${(e.out/maxOut*100).toFixed(1)}"></i></span>
-      <span class="cin pos">${e.inn?'+'+Fmt.eur(e.inn):''}</span><span class="cout neg">${e.out?'-'+Fmt.eur(e.out):''}</span></summary>
+      <span class="cin pos">${e.inn?'+'+Fmt.eur(e.inn):''}</span><span class="cout neg">${e.out?'-'+Fmt.eur(e.out):''}</span><span class="csal ${Fmt.cls(e.inn-e.out)}" title="Saldo = Eingänge minus Ausgänge">${Fmt.eur(e.inn-e.out)}</span></summary>
       <div class="catbody"></div></details>`).join('');
     box.querySelectorAll('i[data-w]').forEach(i=>{ i.style.width=i.dataset.w+'%'; }); // per Skript (strikte CSP ohne Inline-Styles)
     box.querySelectorAll('details[open]').forEach(d=>this.fillCategory(d));
