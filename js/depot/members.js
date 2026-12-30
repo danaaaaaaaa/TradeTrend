@@ -46,12 +46,35 @@ export class CategoryMembers {
 
   /** Suchvorschläge für typische Projekte (z. B. Renovierung, Einrichtung) */
   static SUGGESTIONS=[
-    ['Baumärkte & Baustoffe','obi, bauhaus, hornbach, toom, hagebau, globus baumarkt, bauzentrum, baustoff, baumarkt, raab karcher, sonepar'],
-    ['Farbe, Boden, Fliesen','farbe, lack, tapete, fliesen, parkett, laminat, vinyl, estrich, putz, dämm, daemm'],
-    ['Möbel & Einrichtung','ikea, höffner, hoeffner, roller, xxxlutz, poco, möbel, moebel, küche, matratze, sofa, schrank, lampe, leuchte, mömax, segmüller'],
-    ['Handwerker & Montage','handwerk, maler, elektro, sanitär, sanitaer, installat, schreiner, tischler, trockenbau, dachdecker, fensterbau, montage'],
-    ['Elektro & Geräte','mediamarkt, media markt, saturn, expert, conrad, elektro, waschmaschine, kühlschrank, spülmaschine, backofen'],
-    ['Garten & Außen','gartencenter, dehner, pflanzen, rasen, zaun, terrasse, pflaster'],
+    // Bauen, Wohnen, Haus
+    ['Baumärkte, Baustoffe, Farbe, Boden','obi, bauhaus, hornbach, toom, hagebau, globus baumarkt, hellweg, bauzentrum, baustoff, baumarkt, raab karcher, sonepar, stark deutschland, bauking, holzhandel, zement, beton, mörtel, moertel, estrich, putz, gips, trockenbau, rigips, ziegel, kalksandstein, dämm, daemm, styropor, farbe, lack, lasur, tapete, grundierung, fliesen, fliese, parkett, laminat, vinyl, teppich, bodenbelag, silikon, schrauben, dübel, duebel, werkzeug, fenster, dachziegel, schüttgut, kies, splitt, container, entsorgung'],
+    ['Möbel & Einrichtung','ikea, höffner, hoeffner, roller, xxxlutz, poco, möbel, moebel, küche, matratze, sofa, schrank, lampe, leuchte, mömax, segmüller, otto, wayfair, westwing, home24, maisons du monde, butlers, vorhang, gardine, teppich, lattenrost, regal, kommode, dekoration, dekor'],
+    ['Handwerker & Montage','handwerk, maler, elektro, sanitär, sanitaer, installat, schreiner, tischler, trockenbau, dachdecker, fensterbau, montage, heizung, klempner, zimmerer, gerüst, geruest, fliesenleger, bodenleger, schlosser, glaser, schornstein, architekt, statik, bauleitung, gutachter, werkvertrag, rechnung nr'],
+    ['Elektro & Geräte','mediamarkt, media markt, saturn, expert, conrad, cyberport, notebooksbilliger, alternate, mindfactory, apple, samsung, elektro, waschmaschine, kühlschrank, spülmaschine, backofen, trockner, staubsauger, dyson, bosch, miele, siemens, fernseher, laptop, handy, smartphone, kopfhörer, kopfhoerer, ladekabel'],
+    ['Garten & Außen','gartencenter, dehner, pflanzen, rasen, zaun, terrasse, pflaster, gartenbau, bellaflora, pflanzen kölle, koelle, gärtner, gaertner, blumen, dünger, saatgut, gartenmöbel, grill, pool, mähroboter, kärcher, karcher, gardena'],
+    // Abos & Digitales
+    ['Streaming (Video)','netflix, disney, prime video, amazon prime, dazn, rtl+, rtl plus, paramount, apple tv, youtube premium, joyn, crunchyroll, magenta tv, waipu, zattoo, hbo'],
+    ['Musik & Audio','spotify, apple music, deezer, tidal, amazon music, youtube music, audible, storytel, podimo, soundcloud'],
+    ['Software, Cloud & Apps','microsoft, office 365, microsoft 365, adobe, google one, google storage, icloud, apple.com/bill, dropbox, onedrive, openai, chatgpt, anthropic, claude, github, notion, canva, nordvpn, expressvpn, proton, 1password, bitwarden, lastpass, playstation, xbox, nintendo, steam, app store, google play'],
+    ['Zeitungen & Medien','faz, süddeutsche, sueddeutsche, handelsblatt, taz, new york times, economist, readly, kindle'],
+    // Alltag & Versorgung
+    ['Lebensmittel & Drogerie','rewe, edeka, aldi, lidl, penny, netto, kaufland, norma, alnatura, biocompany, tegut, dm, rossmann, müller, mueller, bäcker, baecker, metzger, flaschenpost, picnic, gorillas, getir, hellofresh, marley spoon'],
+    ['Restaurants & Lieferdienste','restaurant, lieferando, wolt, uber eats, ubereats, deliveroo, mcdonald, burger king, kfc, subway, starbucks, café, cafe, bistro, pizzeria, imbiss, gastro, vapiano, dean david, kaffee'],
+    ['Strom, Gas, Wasser, Internet','stadtwerke, vattenfall, e.on, enbw, rwe, eprimo, naturstrom, lichtblick, tibber, octopus, strom, wasser, abwasser, fernwärme, telekom, vodafone, o2, 1&1, 1und1, congstar, telefonica, pyur, unitymedia, fritz, rundfunk, beitragsservice, mobilfunk, simyo, aldi talk, freenet, mobilcom'],
+    ['Versicherungen','versicherung, allianz, axa, huk, devk, ergo, generali, debeka, signal iduna, hdi, r+v, ruv, zurich, gothaer, vhv, cosmos, check24 versicherung, haftpflicht, hausrat, rechtsschutz, krankenversicherung, aok, barmer, dak, ikk, krankenkasse, berufsunfähigkeit, risikoleben, kfz-versicherung, wohngebäude'],
+    ['Mobilität & Auto','tankstelle, aral, shell, esso, agip, avia, bahn, db fernverkehr, db vertrieb, flixbus, flixtrain, uber, bolt, free now, freenow, sixt, europcar, car2go, share now, bvg, mvv, hvv, rmv, kvb, deutschlandticket, adac, tüv, tuev, dekra, werkstatt, atu, reifen, parken, parkhaus, maut, kfz-steuer'],
+    ['Reisen & Urlaub','booking, airbnb, expedia, hotel, hostel, ferienwohnung, lufthansa, ryanair, easyjet, eurowings, condor, tui, check24 reisen, opodo, trivago, urlaub, flug, airline, mietwagen, camping, hrs, ab-in-den-urlaub'],
+    ['Gesundheit & Apotheke','apotheke, doccheck, shop apotheke, mycare, arzt, zahnarzt, praxis, physiotherapie, optiker, fielmann, apollo, krankenhaus, klinik, labor, orthopäd, heilpraktiker, augenarzt, kontaktlinsen'],
+    ['Sport & Freizeit','fitnessstudio, fitness, mcfit, john reed, clever fit, urban sports, gym, sportverein, verein, decathlon, intersport, kino, cinemaxx, cineplex, theater, konzert, eventim, ticketmaster, museum, zoo, freizeitpark, schwimmbad, therme, golf'],
+    ['Shopping & Kleidung','amazon, zalando, h&m, zara, c&a, primark, about you, ebay, kleinanzeigen, vinted, shein, temu, aliexpress, asos, otto, tchibo, decathlon, nike, adidas, schuhe, bekleidung, mode, douglas, lush'],
+    ['Kinder & Familie','kita, kindergarten, schule, hort, schulgeld, spielzeug, smyths, toys r us, babymarkt, baby walz, kinderarzt, kindergeld, unterhalt, windeln, klassenfahrt, musikschule, nachhilfe'],
+    ['Haustiere','fressnapf, zooplus, tierarzt, tierklinik, futterhaus, napfcheck, tierversicherung, hundesteuer, tierpension, tierheim, zoohandlung'],
+    // Finanzen & Behörden
+    ['Steuern & Behörden','finanzamt, steuer, steuerberater, elster, gemeinde, stadtkasse, kreiskasse, grundsteuer, gebühr, gebuehr, bußgeld, bussgeld, zoll, ordnungsamt, kfz-zulassung, standesamt, gericht'],
+    ['Bank, Kredit & Sparen','darlehen, kredit, tilgung, zinsen, kontoführung, kontofuehrung, kontogebühr, dauerauftrag, sparplan, bausparkasse, bausparvertrag, lbs, schwäbisch hall, wüstenrot, kreditkarte, visa, mastercard, paypal, klarna, trade republic, scalable, dkb, comdirect, sparkasse, volksbank, bargeld, geldautomat, atm'],
+    ['Miete & Wohnen','miete, kaltmiete, warmmiete, nebenkosten, hausgeld, hausverwaltung, wohnungsbau, vonovia, wohnungsgenossenschaft, kaution, eigentümergemeinschaft, instandhaltungsrücklage, schornsteinfeger, müllabfuhr, abfall, grundbesitzabgaben'],
+    ['Einkommen & Erstattungen','gehalt, lohn, bezüge, bezuege, vergütung, verguetung, rente, pension, kindergeld, elterngeld, bafög, bafoeg, erstattung, rückzahlung, rueckzahlung, steuererstattung, dividende, zinsgutschrift, ausschüttung, ausschuettung, prämie, praemie, bonus, erstattung krankenkasse'],
+    ['Spenden & Mitgliedschaften','spende, spenden, unicef, rotes kreuz, wwf, greenpeace, ärzte ohne grenzen, caritas, diakonie, mitgliedsbeitrag, mitgliedschaft, kirchensteuer, nabu, betterplace, patreon, verein'],
   ];
 
   /** Häufige Begriffe im Verwendungszweck der ausgewählten Buchungen (Vorschläge für "ähnliche Buchungen") */
