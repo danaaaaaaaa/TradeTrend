@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-31T22:46:35.042Z",
+  "updated": "2027-01-01T22:50:31.523Z",
   "listed": [
     "IE00B4L5Y983",
     "LU0635178014",
@@ -15,7 +15,7 @@
   ],
   "prices": {
     "IE00B4L5Y983": {
-      "price": 132.5189,
+      "price": 132.463,
       "currency": "EUR",
       "symbol": "IWDA.L",
       "name": "ISHARES III PLC ISHRS CORE MSCI",
@@ -47,7 +47,7 @@
       "converted": false
     },
     "IE00BKM4GZ66": {
-      "price": 45.0206,
+      "price": 45.0016,
       "currency": "EUR",
       "symbol": "EIMI.L",
       "name": "ISHARES PLC ISHARES CORE EM IMI",
@@ -71,7 +71,7 @@
       "converted": false
     },
     "US30303M1027": {
-      "price": 667.1297,
+      "price": 666.8485,
       "currency": "EUR",
       "symbol": "META",
       "name": "Meta Platforms, Inc.",
@@ -87,7 +87,7 @@
       "converted": false
     },
     "US84615Q1031": {
-      "price": 144.5402,
+      "price": 144.4793,
       "currency": "EUR",
       "symbol": "SPCX",
       "name": "Space Exploration Technologies ",
